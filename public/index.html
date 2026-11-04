@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="自建房档案、照片辅助观察与检查报告"><title>SBHS-AI · AI 房屋安全助手</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body>
+  <aside class="sidebar">
+    <a href="#dashboard" class="brand"><span class="brand-icon">⌂</span><span>SBHS-AI<small>自建房安全评估 AI</small></span></a>
+    <div class="workspace-label">我的工作空间</div>
+    <nav aria-label="主导航">
+      <a href="#dashboard" data-nav="dashboard"><span>▦</span>工作台</a>
+      <a href="#houses" data-nav="houses"><span>⌂</span>房屋档案<span id="nav-count" class="nav-count">0</span></a>
+      <a href="#inspect" data-nav="inspect"><span>◎</span>发起检查</a>
+      <a href="#reports" data-nav="reports"><span>▤</span>检查报告</a>
+    </nav>
+    <div class="sidebar-bottom"><div class="local-dot"></div><strong>本地工作空间</strong><p>档案与照片保存在当前浏览器</p><button id="export-all" class="text-button">备份数据 ↗</button><label class="text-button import-label">恢复备份<input type="file" id="import-all" accept="application/json" hidden></label></div>
+  </aside>
+  <div class="main-shell">
+    <header class="topbar"><span>工作空间 <span class="slash">/</span> <span id="breadcrumb">工作台</span></span><span class="header-tag"><i></i> 个人作品 · v0.1</span></header>
+    <main id="app" tabindex="-1"></main>
+    <footer>SBHS-AI / 让每一次观察都有迹可循 <span>辅助观察，不替代专业房屋安全鉴定</span></footer>
+  </div>
+  <dialog id="house-dialog">
+    <form id="house-form"><div class="dialog-head"><div><span class="eyebrow">PROPERTY RECORD</span><h2>建立房屋档案</h2></div><button type="button" id="close-dialog" class="icon-button" aria-label="关闭">×</button></div>
+      <p class="muted">先记录基础信息，让每一次观察都有背景。</p>
+      <label>房屋名称<input name="name" required maxlength="50" placeholder="例如：老家两层小楼"></label>
+      <label>所在地区<input name="region" required maxlength="100" placeholder="填写省、市、区县即可，无需详细门牌"></label>
+      <div class="form-grid"><label>建成年份<input name="year" type="number" min="1800" max="2100" required placeholder="例如 2008"></label><label>地上层数<input name="floors" type="number" min="1" max="100" required placeholder="例如 2"></label></div>
+      <label>结构类型<select name="structure" required><option value="">请选择</option><option>砖混结构</option><option>钢筋混凝土结构</option><option>砖木结构</option><option>钢结构</option><option>不确定</option></select></label>
+      <p id="house-error" class="error" role="alert"></p><div class="dialog-actions"><button type="submit" class="button primary">保存房屋档案 ↗</button></div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" class="toast" hidden></div>
+</body></html>
