@@ -15,8 +15,9 @@ export function grayFrame(rgba) {
   return gray;
 }
 
+export const minEdge = 160;
 export function assessQuality(gray, edge) {
-  if (edge < 160) return 'small';
+  if (edge < minEdge) return 'small';
   let under = 0, over = 0, gradient = 0, extremes = 0;
   for (let i = SIDE; i < gray.length; i++) {
     if (gray[i] <= 20) under++;

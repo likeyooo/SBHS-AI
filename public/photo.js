@@ -1,4 +1,4 @@
-import { grayFrame, observe, square } from './vision/analyze.js';
+import { grayFrame, minEdge, observe, square } from './vision/analyze.js';
 import { ensure } from './domain.js';
 import { dimensions } from './archive.js';
 
@@ -42,7 +42,7 @@ let worker;
 let id = 0;
 const pending = new Map();
 function classify(gray, edge, kind) {
-  if (kind === 'context') return observe(gray, edge, kind);
+  if (kind === 'context' || edge < minEdge) return observe(gray, edge, kind);
   return new Promise(resolve => {
     const current = ++id;
     const fallback = () => resolve(observe(gray, edge, kind));

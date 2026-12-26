@@ -1,4 +1,4 @@
-import { localDay, questions, concerns, outcomeLabels, qualityLabels, warning } from './domain.js';
+import { houseDetails, localDay, questions, concerns, outcomeLabels, qualityLabels, warning } from './domain.js';
 import { reportDay, previousOf } from './archive.js';
 
 export const $ = (s, root = document) => root.querySelector(s);
@@ -60,22 +60,31 @@ export const empty = (title, text, tools = '', glyph = 'folder') =>
 export const danger = () => `<div class="urgent" role="alert">${icon('alert',24)}<div><strong>先撤离，暂停检查</strong><p>${esc(warning)}</p></div></div>`;
 export const source = `<p class="source">样片来自 <a href="https://data.mendeley.com/datasets/5y9wdsg2zt/2" target="_blank" rel="noopener noreferrer">Çağlar Fırat Özgenel (2019)</a>，原图 Positive/00002.jpg，<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>。房屋与问答为示例。</p>`;
 export function houseFacts(h) {
-  return [h.region || '地区未填', h.year ? h.year + ' 年建' : '年份未知', h.floors + ' 层', h.structure].map(esc).join(' · ');
+  return houseDetails(h).map(esc).join(' · ') || '房屋信息待补充';
+}
+export function houseLabel(r, name) {
+  return name && name !== r.house.name ? name + '（检查时为“' + r.house.name + '”）' : r.house.name;
+}
+export function readableText(value, label) {
+  const text = `<p class="description">${esc(value)}</p>`;
+  return value.length > 110 || value.split('\n').length > 4 ?
+    `<details class="full-description"><summary>${esc(label)}${icon('next',16)}</summary>${text}</details>` : text;
 }
 export const warningBox = `<div class="advice">${icon('alert')}<p>${warning}</p></div>`;
 export function noteCaption(note) {
   if (!note) return '';
-  const text = note.quality !== 'ok' ? qualityLabels[note.quality] : outcomeLabels[note.outcome];
+  const text = note.quality !== 'ok' ? qualityLabels[note.quality] +
+    (note.kind === 'concrete' ? '，未运行识别' : '，仅作记录') : outcomeLabels[note.outcome];
   return `<span class="caption ${note.outcome === 'signal' ? 'marked' : ''}">${esc(text)}</span>`;
 }
-export function reportRow(r, home = true) {
+export function reportRow(r, home = true, name) {
   return `<a class="item" href="#report/${r.id}"><span class="symbol">${icon('report', 22)}</span>
-    <span class="grow"><b>${esc(titleOf(r))}</b><small>${home && r.spot ? esc(r.house.name) + ' · ' : ''}${human(reportDay(r))} · ${origin(r)}</small></span>
+    <span class="grow"><b>${esc(titleOf(r))}</b><small>${home && (r.spot || (name && name !== r.house.name)) ? esc(houseLabel(r,name)) + ' · ' : ''}${human(reportDay(r))} 观察 · ${origin(r)}${due(r) ? ' · ' + human(r.followUp.due) + ' 跟进' : ''}</small></span>
     ${label(r) ? `<span class="tag ${due(r) ? 'warm' : ''}">${label(r)}</span>` : ''}${icon('next', 17)}</a>`;
 }
-export function homeRow(h, reports, draft) {
+export function homeRow(h, reports, draft, choosing = false) {
   const rows = reports.filter(r => r.houseId === h.id);
-  return `<div class="item home-row"><a href="#house/${h.id}" class="grow rowlink">
+  return `<div class="item home-row"><a href="#${choosing ? 'inspect' : 'house'}/${h.id}" class="grow rowlink">
     <span class="symbol">${icon('home', 23)}</span><span class="grow"><b>${esc(h.name)}</b>
     <small>${houseFacts(h)}</small></span></a><span class="count">${rows.length} 份报告</span>
     ${link(draft ? '继续草稿' : '发起检查', 'inspect/' + h.id, null, 'outline small')}</div>`;
@@ -88,5 +97,6 @@ export function qa(r) {
 }
 export function compareLink(r, reports) {
   const other = previousOf(r, reports);
-  return other ? link('对照上次', 'compare/' + r.id + '/' + other.id, 'compare', 'outline') : '';
+  const same = other && r.spot && r.spot === other.spot && r.concern === other.concern;
+  return other ? link(same ? '对照上次' : '选择对照', 'compare/' + r.id + '/' + other.id, 'compare', 'outline') : '';
 }

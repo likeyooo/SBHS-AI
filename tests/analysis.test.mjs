@@ -51,7 +51,9 @@ test('all five inspection paths use their own question and practical next step',
     const record = makeLocalReport(d,sampleHouse(),[{...note(),kind:'context',outcome:'skip'}]);
     assert.equal(record.mode,'record');
     assert.ok(record.suggestions.includes(step));
-    assert.match(record.summary,/未识别/);
+    assert.match(record.summary,/照片仅作现场记录/);
+    if (key === '裂纹') assert.match(record.summary,/未运行裂纹识别/);
+    else assert.doesNotMatch([record.summary,...record.uncertainties].join(''),/裂纹|裂缝/);
     if (key === '变形') assert.equal(record.priority,'优先安排专业复核');
   }
 });

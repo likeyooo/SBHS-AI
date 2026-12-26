@@ -127,11 +127,32 @@ export function reportDay(report) {
 export function sorted(reports) {
   return [...reports].sort((a, b) => reportDay(b).localeCompare(reportDay(a)) || b.createdAt.localeCompare(a.createdAt));
 }
+// Closing a scheduled follow-up is optional. Only an explicit reinspection of the same issue qualifies.
+export function mayCompleteFollowUp(previous, entry) {
+  return !!(previous?.followUp?.due && !previous.followUp.done &&
+    previous.houseId === entry.houseId && previous.concern === entry.concern &&
+    previous.spot && previous.spot === entry.spot.trim() && reportDay(previous) <= entry.observedAt);
+}
 export function previousOf(report, reports) {
   const related = sorted(reports.filter(r => r.houseId === report.houseId));
   const earlier = related.slice(related.findIndex(r => r.id === report.id) + 1);
   return earlier.find(r => report.spot && r.spot === report.spot && r.concern === report.concern)
     ?? earlier.find(r => r.spot && r.spot === report.spot) ?? earlier[0];
+}
+
+// Use the same checks for the import preview and the atomic write. Both receive normalized data.
+export function planRestore(state, incoming) {
+  const existing = new Map(state.houses.map(h => [h.id, JSON.stringify(houseRecord(h))]));
+  const reports = new Set(state.reports.map(r => r.id));
+  const add = incoming.houses.filter(h => !existing.has(h.id));
+  ensure(incoming.houses.length, '备份中没有房屋档案');
+  ensure(!incoming.houses.some(h => existing.has(h.id) && existing.get(h.id) !== JSON.stringify(h)),
+    '同编号房屋信息不一致，可能已编辑过档案。为防止覆盖，未导入任何内容。');
+  ensure(!incoming.reports.some(r => reports.has(r.id)), '当前已有同编号报告，请检查是否重复选择了备份。未导入任何内容。');
+  ensure(add.length || incoming.reports.length, '这些房屋已建档，没有新的报告可导入。');
+  ensure(state.houses.length + add.length <= 500 && state.reports.length + incoming.reports.length <= 2000,
+    '导入后将超出档案数量上限，请先备份和整理。');
+  return { add, matched:incoming.houses.length - add.length, photos:incoming.reports.reduce((n,r) => n + r.photos.length,0) };
 }
 
 // One revision protects the entire metadata set. Only new photos are written.
@@ -166,6 +187,12 @@ export function changeSet(state, action) {
       ensure(houseExists(report.houseId), missing);
       ensure(!next.reports.some(r => r.id === report.id), '报告已保存');
       report.house = next.houses.find(h => h.id === report.houseId);
+      if (action.completeFollowUp != null) {
+        const prior = next.reports.find(r => r.id === action.completeFollowUp);
+        ensure(mayCompleteFollowUp(prior,report), '上次跟进已变更，请重新核对。也可取消勾选，单独保存本次报告。');
+        next.reports = next.reports.map(r => r === prior ?
+          { ...r, followUp:{ ...r.followUp, done:true } } : r);
+      }
       next.reports.unshift(withoutPhotos(report));
       put.push([report.id, report.photos]);
       clearDrafts.push(report.houseId);
@@ -184,12 +211,7 @@ export function changeSet(state, action) {
       break;
     case 'restore': {
       const incoming = readBackup(action.data);
-      const add = incoming.houses.filter(h => !houseExists(h.id));
-      const existing = new Map(next.houses.map(h => [h.id, JSON.stringify(h)]));
-      ensure((add.length || incoming.reports.length) && !incoming.houses.some(h =>
-        existing.has(h.id) && existing.get(h.id) !== JSON.stringify(h)) &&
-        !incoming.reports.some(r => next.reports.some(item => item.id === r.id)),
-        '当前已有同编号报告或房屋信息不一致。为防止覆盖，未导入任何内容。');
+      const { add } = planRestore(state, incoming);
       next.houses.push(...add);
       next.reports.push(...incoming.reports.map(withoutPhotos));
       for (const r of incoming.reports) put.push([r.id, r.photos]);

@@ -66,12 +66,16 @@ export function choice(value, options) {
 export function houseRecord(input) {
   ensure(input && (input.year === null || Number.isInteger(input.year) &&
     input.year >= 1800 && input.year <= new Date().getFullYear() + 1), '请检查建成年份');
-  ensure(Number.isInteger(input.floors) && input.floors >= 1 && input.floors <= 100, '请填写正确的地上层数');
+  ensure(input.floors === null || (Number.isInteger(input.floors) && input.floors >= 1 && input.floors <= 100), '请填写正确的地上层数');
   return {
     id: uuid(input.id), createdAt: stamp(input.createdAt),
     name: short(input.name, 50, 1, '请填写房屋名称'), region: short(input.region, 100),
     year: input.year, floors: input.floors, structure: choice(input.structure, structures)
   };
+}
+
+export function houseDetails(h) {
+  return [h.region, h.year && h.year + ' 年建', h.floors && h.floors + ' 层', h.structure !== '不确定' && h.structure].filter(Boolean);
 }
 
 export function checkAnswers(value, concern = null) {
@@ -116,16 +120,22 @@ export function priorityFor(answers, concern) {
   };
 }
 
+export function observationScope(concern) {
+  return '本机 AI 仅观察混凝土裂纹纹理，无法判断' + (concern === '其他' ? '其他现象' : concern + '情况') + '。';
+}
+
 export function makeLocalReport(draft, house, notes) {
   const answers = checkAnswers(draft.answers, draft.concern);
   const checked = photoNotes(notes, draft.photos.length);
   const modelCount = checked.filter(p => ['signal', 'unclear'].includes(p.outcome)).length;
   const promptCount = checked.filter(p => p.outcome === 'signal').length;
   const priority = priorityFor(answers, draft.concern);
-  const summary = modelCount ?
+  const cracks = draft.concern === '裂纹';
+  const summary = (modelCount ?
     '本机模型分析了 ' + modelCount + ' 处混凝土选区。' +
     (promptCount ? '其中 ' + promptCount + ' 处有疑似裂纹的线状纹理，需要人工核对。' : '没有明确线状信号，细小或被遮挡的裂纹仍可能漏检。') :
-    '已整理现场信息和 ' + checked.length + ' 张照片。本次未识别裂纹纹理。';
+    '已整理现场信息和 ' + checked.length + ' 张照片。' + (cracks ? '本次未运行裂纹识别，' : '') + '照片仅作现场记录。') +
+    (!cracks && modelCount ? observationScope(draft.concern) : '');
   const suggestions = [concerns[draft.concern][2]];
   if (checked.some(p => p.quality !== 'ok')) suggestions.push('部分照片细节不足。仅在环境安全时补充清晰照片，也可请专业人员记录。');
   if (!checked.some(p => p.kind === 'context')) suggestions.push('可补充一张能看清周围构件的全景，帮助确认位置。');
@@ -138,8 +148,10 @@ export function makeLocalReport(draft, house, notes) {
     spot: short(draft.spot, 50, 1, '请填写具体位置'), observedAt: day(draft.observedAt),
     mode: modelCount ? 'local' : 'record', model: modelCount ? 'concrete-1' : null, notes: checked,
     ...priority, summary, suggestions, observations: checked.map((p, i) => '照片 ' + (i+1) + ' · ' + outcomeLabels[p.outcome]),
-    uncertainties: ['本机模型仅适用于裸露混凝土的清晰近景。接缝、阴影和划痕可能被误认，细微裂纹可能漏掉。',
-      '无法从照片确认内部构造、材料强度、裂缝宽度及成因。'], disclaimer, photos: draft.photos,
+    uncertainties: [cracks || modelCount ? '本机模型仅适用于裸露混凝土的清晰近景。接缝、阴影和划痕可能被误认，细微裂纹可能漏掉。' :
+      '照片和问答仅记录当时看到的现象，无法确认实际影响范围。',
+      cracks ? '无法从照片确认内部构造、材料强度、裂缝宽度及成因。' : '无法从照片确认内部构造、材料强度及成因。'],
+    disclaimer, photos: draft.photos,
     followUp: { due: draft.due ? day(draft.due) : '', done: false, note: '' }
   };
 }

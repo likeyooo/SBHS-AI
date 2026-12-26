@@ -102,7 +102,8 @@ export function saveDraft(draft) {
 }
 export const clearDraft = (house, token) => transaction(['drafts'], 'readwrite', (get,onRead) => {
   onRead(get('drafts').get(house), saved => {
-    if ((saved?.token ?? null) === (token ?? null)) get('drafts').delete(house);
+    ensure((saved?.token ?? null) === (token ?? null), conflict);
+    get('drafts').delete(house);
   });
 });
 export const listDrafts = () => transaction(['drafts'], 'readonly', (get, onRead, done) =>

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -71,12 +72,16 @@ test('local app serves the complete JS graph and trained weights, no server sour
     assert.equal(res.status,200,target);
     if (target.endsWith('.js')) {
       assert.match(res.headers.get('content-type'),/javascript/);
-      for (const match of (await res.text()).matchAll(/from ['"](\..*?)['"]/g)) {
+      const input = await res.text();
+      const checked = spawnSync(process.execPath,['--input-type=module','--check'],{ input,encoding:'utf8' });
+      assert.equal(checked.status,0,target + ' ' + checked.stderr);
+      for (const match of input.matchAll(/(?:from\s+|import\()['"](\..*?)['"]/g)) {
         urls.add(new URL(match[1],url+target).pathname);
       }
     }
   }
   assert.ok(urls.size >= 16);
+  assert.ok(urls.has('/pdf.js'));
   for (const name of ['/.env','/server.mjs','/data/sbhs.sqlite','/docs/verification.md','/..%2f.env','/vision/../archive.js.bak']) {
     assert.equal((await fetch(url+name)).status,404);
   }
@@ -151,6 +156,28 @@ test('per-account ownership, same report id isolation and optimistic application
   await alice.change(2,{type:'remove-house',id:h.id});
   await alice.request('media/'+r.id,null,404);
   assert.deepEqual((await bob.request('media/'+r.id)).photos,[png]);
+});
+test('account reinspection saves photos and completes only a matching reminder in one revision',async t=>{
+  const {client} = await start(t);
+  const a = client(), h = {...sampleHouse(),floors:null}, previous = reportFor(h), next = reportFor(h);
+  previous.followUp = {done:false,due:'2027-02-10',note:'已预约现场复核'};
+  await a.signup('follow_up');
+  await a.change(0,{type:'new-house',house:h});
+  await a.change(1,{type:'new-report',report:previous});
+  const action = {type:'new-report',report:next,completeFollowUp:previous.id};
+  await a.change(2,{...action,report:{...next,spot:'另一处'}},400);
+  const unchanged = await a.request('workspace');
+  assert.equal(unchanged.revision,2);
+  assert.deepEqual(unchanged.reports[0].followUp,previous.followUp);
+  await a.request('media/'+next.id,null,404);
+  await a.change(2,action);
+  const state = await a.request('workspace');
+  assert.equal(state.revision,3);
+  assert.equal(state.reports.length,2);
+  assert.equal(state.houses[0].floors,null);
+  assert.deepEqual(state.reports.find(r => r.id === previous.id).followUp,{...previous.followUp,done:true});
+  assert.deepEqual(state.reports.find(r => r.id === next.id).followUp,next.followUp);
+  assert.deepEqual((await a.request('media/'+next.id)).photos,[jpeg]);
 });
 test('password change, recovery, single use codes, revocation, logout and erasure',async t=>{
   const {client} = await start(t);

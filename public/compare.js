@@ -1,9 +1,9 @@
-import { $, esc, human } from './ui.js';
+import { $, date, esc, human } from './ui.js';
 import { reportDay } from './archive.js';
 
 export function describeTime(r) {
-  return human(reportDay(r)) + ' · ' + new Date(r.createdAt).toLocaleTimeString('zh-CN',
-    {hour:'2-digit',minute:'2-digit',hour12:false});
+  return r.observedAt ? human(reportDay(r)) + ' 观察 · ' + date(r.createdAt) + ' 保存' :
+    date(r.createdAt) + ' 保存';
 }
 
 export function inspectPair(rows, modal, dialogTitle) {

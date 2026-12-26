@@ -1,7 +1,7 @@
 @page { size:A4; margin:16mm; }
 html, body { display:block; color:#172a22; background:white; font-size:11pt; line-height:1.55; }
 main.wrap, main:has(.report) { padding:0; width:100%; max-width:none; }
-.mast, footer.wrap, .btn, .toast, .end, .skip, dialog, .heading .actions { display:none !important; }
+.mast-slot, .mast, .offline, footer.wrap, .btn, .toast, .end, .skip, dialog, .heading .actions { display:none !important; }
 .paper-sheet { border:0; padding:0; margin:0; }
 .report::before { content:'SBHS-AI   /   自建房现场观察报告'; color:#114c3c; font-weight:bold; }
 .heading { padding-bottom:14px; margin:12px 0; border-bottom:1px solid #b9cfbf; }
@@ -15,6 +15,9 @@ h1,h2,h3,.rowhead,dt { break-after:avoid; }
 .photo-grid { grid-template-columns:1fr 1fr; gap:12px; }
 .photo-grid figure:only-child { display:flex; gap:16px; }
 .photo-grid figure:only-child .zoom { width:43%; }
+details.full-description > summary { display:none; }
+details.full-description::details-content { content-visibility:visible; }
+details.full-description > .description { display:block; }
 .zoom img { max-height:52mm; width:100%; object-fit:contain; }
 figure, .advice, .pairs>div, .finding, li { break-inside:avoid; }
 .finding { padding:6px 14px; margin:14px 0; }

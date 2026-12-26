@@ -1,4 +1,4 @@
-import { disclaimer, questions, concerns, warning, outcomeLabels, qualityLabels } from './domain.js';
+import { disclaimer, houseDetails, questions, concerns, warning, outcomeLabels, qualityLabels } from './domain.js';
 import { reportDay } from './archive.js';
 
 const encode = value => new TextEncoder().encode(value);
@@ -123,7 +123,7 @@ export async function renderPDF(report, sample = false) {
   page();
   paragraph(report.spot || report.house.name,{size:42,bold:true,gap:0});
   const h = report.house;
-  paragraph([h.name,h.region,h.year ? h.year+' 年建' : '',h.floors+' 层',h.structure].filter(Boolean).join('  ·  '),
+  paragraph([h.name,...houseDetails(h)].join('  ·  '),
     {size:23,color:colors.muted,gap:12});
   const type = {local:'本机 AI 观察',live:'外部模型观察',demo:'旧版演示，未分析照片',record:'现场记录'};
   paragraph(type[report.mode] + '   /   ' + report.priority,{size:28,bold:true,color:colors.green,gap:0});
@@ -143,7 +143,7 @@ export async function renderPDF(report, sample = false) {
   const follow = report.followUp;
   if (follow?.due || follow?.note || follow?.done) {
     heading('跟进记录');
-    paragraph((follow.due || '日期未定') + (follow.done ? '  ·  已跟进' : '  ·  待跟进'));
+    paragraph((follow.due ? '计划日期 ' + follow.due : '未设日期') + (follow.done ? '  ·  已跟进' : '  ·  待跟进'));
     if (follow.note) paragraph(follow.note);
   }
   heading('观察局限');

@@ -13,8 +13,9 @@ export function settingsPage(user, state, config) {
       ${!user && config.accounts ? '<p class="hint">登录会打开独立空间，不会自动上传本机资料。本地预览期间，账号只在这台电脑的服务上可用。</p>' : ''}
     </div>
     <div><h2>备份与恢复</h2><p>当前有 ${state.houses.length} 栋房屋和 ${state.reports.length} 份报告。备份包含照片和已保存的档案，不包含草稿或密码。JSON 文件未加密，请妥善保管。</p>
-      ${actions(btn('导出完整备份','export-all','export'), `<label class="btn outline file">${icon('folder',18)}从备份导入<input id="import" type="file" accept=".json,application/json"></label>`)}
-      <p class="hint">可分批导入。相同档案会合并，遇到重复报告或同编号的不同房屋信息则取消整个导入。</p>
+      ${actions(state.houses.length ? btn('导出完整备份','export-all','export') : '', `<label class="btn outline file">${icon('folder',18)}从备份导入<input id="import" type="file" accept=".json,application/json"></label>`)}
+      <p class="hint">${state.houses.length ? '可分批导入。' : '建档后可导出备份。'}导入前可以核对数量，遇到重复报告或房屋信息冲突会停止导入。</p>
+      <p class="error" id="backup-error" role="alert"></p>
     </div>
     <div><h2>照片分析与离线使用</h2><p id="cache-status"></p><p>混凝土纹理模型在浏览器中运行，无需 API 密钥。${config.configured && user ? '另可在检查提交前，自愿启用外部模型。' : '不会调用外部 AI 服务。'}</p>
       ${link('使用说明与隐私','guide','book')}</div>
@@ -32,7 +33,8 @@ export function guidePage() {
         <li>选择房屋，为位置取一个容易重复使用的名称，例如“一层客厅东墙”。</li>
         <li>已有安全拍摄的全景和近景时，一起添加。画面避开人脸、门牌和证件。无需靠近疑似危险处补拍。</li>
         <li>裸露混凝土近景可以点选分析区域。确认框内是目标表面，放大到可辨认纹理的程度。其他材质或全景只做记录。</li>
-        <li>填写现场描述和补充问答，生成报告。以后再记录同一位置，可以并排查看照片和文字。角度、距离和光照会影响结果。</li>
+        <li>核对现场描述和照片，完成问答并保存报告。可设置跟进日期，回到工作台查看提醒，处理后在报告中标记已跟进。</li>
+        <li>下次在报告中点“复查此处”，可查看上次的描述和照片。请按本次情况重新填写问答。复查同一位置和现象时，可以选择同时完成上次跟进。保存后可对照两次记录。角度、距离和光照会影响结果。</li>
       </ol>${link('开始检查','inspect','camera','outline')}</section>
       <section><h2>本机 AI 的能力和局限</h2>
         <p>本机模型 concrete-1 只能提示混凝土近景上的疑似裂纹纹理。它不能判断图片是不是房屋，不能定位裂缝、测量尺寸、判断成因或鉴定房屋是否安全。</p>
