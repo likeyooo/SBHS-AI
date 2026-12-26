@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "SBHS-AI 自建房安全助手",
+  "short_name": "SBHS-AI",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#114c3c",
+  "background_color": "#f6f8f5",
+  "icons": [
+    {
+      "src": "/mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

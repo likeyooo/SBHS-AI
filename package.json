@@ -1,9 +1,13 @@
 {
   "name": "house-safety-assistant",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Photo-assisted home observation, property records and inspection reports",
-  "scripts": { "start": "node --env-file-if-exists=.env server.mjs", "test": "node --test tests/*.test.mjs" },
-  "engines": { "node": ">=22.9" }
+  "description": "Private home photo records, browser-based concrete texture analysis and inspection reports",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "backup": "node --env-file-if-exists=.env scripts/backup.mjs"
+  },
+  "engines": { "node": ">=24.13" }
 }

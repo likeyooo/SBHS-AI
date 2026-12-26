@@ -1,189 +1,665 @@
-const $ = (s, el = document) => el.querySelector(s);
-const escape = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const date = value => new Date(value).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
-const questionList = [
-  ['onset', '什么时候发现这处异常？', ['刚刚发现', '一个月以内', '已存在较长时间', '不清楚']],
-  ['change', '异常有没有扩大或出现新变化？', ['有明显变化', '暂未发现变化', '没有持续观察']],
-  ['event', '近期是否经历过特殊情况？', ['暴雨或积水', '地震或明显震动', '加层或附近施工', '没有或不清楚']],
-  ['location', '异常主要位于哪里？', ['梁柱或承重部位', '墙面或门窗周边', '屋面或楼板', '不确定']]
+import { $, $$, actions, add, btn, empty, esc, head, homeRow, icon, link, source, titleOf } from './ui.js';
+import { emergency, ensure, localDay, makeLocalReport, outcomeLabels } from './domain.js';
+import { maxBackup, readBackup } from './archive.js';
+import { makePart, partition } from './backups.js';
+import { api, clearDraft, download, draftOf, listDrafts, localChange, localMedia, localState, saveBlob, saveDraft } from './storage.js';
+import { analyze, compress, drawBox } from './photo.js';
+import { openCrop } from './crop.js';
+import { dashboard, comparison, filterReports, housePage, media, noHouses, reportLibrary, reportPage } from './pages.js';
+import { authForm, guidePage, settingsPage } from './help.js';
+import { cancel, dialogTitle, error, followForm, houseForm, inspection, inspectPhotos, newDraft, sampleDraft } from './forms.js';
+
+const content = $('#content'), dialog = $('#dialog');
+const nav = [
+  ['dashboard','工作台','dash'], ['houses','房屋档案','home'], ['inspect','发起检查','camera'], ['reports','检查报告','report']
 ];
-let state = { houses: [], reports: [] }, config = { configured: false }, photos = [], busy = false;
-const app = $('#app');
-const database = new Promise((resolve, reject) => {
-  const req = indexedDB.open('home-observatory', 1);
-  req.onupgradeneeded = () => req.result.createObjectStore('workspace');
-  req.onsuccess = () => resolve(req.result);
-  req.onerror = () => reject(new Error('当前浏览器无法使用本地存储，请更换浏览器或退出隐私模式。'));
-});
-async function load() {
-  const db = await database;
-  return new Promise((resolve, reject) => {
-    const req = db.transaction('workspace').objectStore('workspace').get('data');
-    req.onsuccess = () => resolve(req.result || { houses: [], reports: [] });
-    req.onerror = () => reject(req.error);
-  });
+$('#navigation').innerHTML = nav.map(([key,name,glyph]) =>
+  `<a href="#${key}" data-nav="${key}">${icon(glyph,19)}${name}</a>`).join('');
+let state, user = null, config = {}, drafts = [], current, house, draft, cropCarry;
+let sessionDrafts = new Map();
+let routeId = 0, timer, busy = false, writing = Promise.resolve(), editing = false;
+let active = location.hash, compare, draftTimer, queued = false, saving = 0;
+let backupParts = [];
+const during = () => busy || queued || saving > 0;
+const modal = (html, cls = '') => {
+  if (dialog.open) dialog.close();
+  dialog.className = cls;
+  dialog.innerHTML = html;
+  dialog.showModal();
+  dialog.scrollTop = 0;
+  return dialog;
+};
+function close() {
+  dialog.close();
+  dialog.innerHTML = '';
 }
-async function persist(next) {
-  const db = await database;
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction('workspace', 'readwrite');
-    tx.objectStore('workspace').put(next, 'data');
-    tx.oncomplete = resolve;
-    tx.onerror = () => reject(new Error('保存失败，浏览器空间可能不足。请备份现有资料并释放空间。'));
-    tx.onabort = () => reject(new Error('保存中断，请重试。'));
-  });
+function toast(message) {
+  const box = $('#toast');
+  box.textContent = message;
+  box.hidden = false;
+  clearTimeout(timer);
+  timer = setTimeout(() => box.hidden = true, 4500);
+}
+function showError(e) {
+  $('#toast').hidden = true;
+  const message = e.message || '操作未成功，请稍后再试';
+  const alert = $('.error', dialog.open ? dialog : content);
+  if (alert) {
+    alert.textContent = message;
+    if (draft && /刷新|未保存|存储权限|存储空间/.test(message)) {
+      const holder = document.createElement('div');
+      holder.innerHTML = btn('重新读取已保存的草稿','read-latest','history','link');
+      alert.append(holder);
+    }
+    alert.scrollIntoView({ block:'nearest' });
+  } else toast(message);
+}
+function ask(title, description, label, proceed, danger = false) {
+  const box = modal(`${dialogTitle(title)}<p>${esc(description)}</p>${error}
+    ${actions(cancel, btn(label, 'accept', null, danger ? 'destructive' : 'primary'))}`);
+  $('[data-action="accept"]', box).onclick = () => run(async () => { await proceed(); close(); });
+}
+async function run(callback) {
+  if (busy) return;
+  busy = true;
+  const button = document.activeElement?.closest('button');
+  if (button) button.disabled = true;
+  const region = dialog.open ? dialog : content;
+  region.setAttribute('aria-busy', 'true');
+  const alert = $('.error', region);
+  if (alert) alert.textContent = '';
+  try { await callback(); }
+  catch (e) { showError(e); }
+  finally {
+    if (button) button.disabled = false;
+    region.removeAttribute('aria-busy');
+    busy = false;
+    if (location.hash !== active) await route();
+  }
+}
+function go(target) {
+  if (location.hash === '#' + target) return route();
+  location.hash = target;
+}
+function missing() {
+  return empty('没有找到这份记录', '可能已被删除，或属于另一个工作空间。', link('回到工作台','dashboard','home','outline'));
+}
+async function refresh() {
+  const owner = user;
+  const next = owner ? await api('workspace', null, owner.id) : await localState();
+  if (owner !== user) return;
   state = next;
-  $('#nav-count').textContent = state.houses.length;
+  drafts = user ? Array.from(sessionDrafts.keys()) : await listDrafts();
 }
-let toastTimer;
-function toast(message) { $('#toast').textContent = message; $('#toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').hidden = true, 4500); }
-function download(value, filename) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }));
-  const link = document.createElement('a'); link.href = url; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+async function commit(action) {
+  const owner = user;
+  const next = owner ? await api('change', { revision: state.revision, action }, owner.id) :
+    await localChange(state.revision, action);
+  ensure(owner === user, '工作空间已切换，请重新打开');
+  state = next;
+  if (action.type === 'new-report') sessionDrafts.delete(action.report.houseId);
+  if (action.type === 'remove-house') sessionDrafts.delete(action.id);
+  drafts = user ? Array.from(sessionDrafts.keys()) : await listDrafts();
 }
-function heading(title, description, action = '') { return `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${action}</div>`; }
-function addButton() { return '<button class="button primary" data-action="add-house">＋ 新建房屋档案</button>'; }
-function emptyHouse() { return `<div class="panel empty"><div class="empty-icon">⌂</div><h3>从第一份房屋档案开始</h3><p>记录房屋基础信息，串联每次检查与观察。<br>只需一分钟，就能建立专属档案。</p>${addButton()}</div>`; }
-function modePill(report) { return `<span class="pill ${report.mode === 'demo' ? 'demo' : ''}">${report.mode === 'demo' ? '流程演示 · 未分析图片' : 'AI 辅助观察'}</span>`; }
-function reportRow(r) { return `<div class="report-row"><div>${modePill(r)}<h3>${escape(r.house.name)} · 检查记录</h3><p>${date(r.createdAt)} · ${escape(r.priority)}</p></div><a href="#report/${r.id}" class="button small">查看报告 ↗</a></div>`; }
-function dashboard() {
-  const liveCount = state.reports.filter(r => r.mode === 'live').length;
-  app.innerHTML = heading('每一次观察，都为安心多一步', '建立房屋档案，记录可见异常，让后续处理有据可循。', '<a href="#inspect" class="button primary">＋ 发起一次检查</a>') + `
-    <section class="hero"><div class="hero-copy"><span class="eyebrow">A LITTLE OBSERVATION. A BETTER HOME.</span><h2>读懂房屋发出的信号<br><em>从一张照片开始。</em></h2><p>结合房屋档案与现场照片，梳理值得关注的现象，<br>留下清晰的记录，找到下一步方向。</p><a class="hero-link" href="#inspect">开始房屋观察 <span>↗</span></a></div><div class="hero-art"><img class="house-art" src="/house.svg" alt="绿色屋顶的自建房与观察记录标志"><span class="art-caption">BUILT AROUND YOUR HOME</span></div></section>
-    <section class="stats" aria-label="工作空间统计"><div class="stat"><div><span class="stat-label">已建档房屋</span><strong class="stat-number">${state.houses.length}<small>栋</small></strong></div><span class="stat-icon">⌂</span></div><div class="stat"><div><span class="stat-label">累计检查记录</span><strong class="stat-number">${state.reports.length}<small>份</small></strong></div><span class="stat-icon">▤</span></div><div class="stat"><div><span class="stat-label">真实 AI 观察</span><strong class="stat-number">${liveCount}<small>次</small></strong></div><span class="stat-icon">◎</span></div></section>
-    <div class="dashboard-grid"><section><div class="section-heading"><h2>最近检查</h2><a href="#reports">查看全部 ↗</a></div>${state.reports.length ? `<div class="panel">${state.reports.slice(0, 3).map(reportRow).join('')}</div>` : '<div class="panel empty"><div class="empty-icon">▤</div><h3>房屋的观察故事，从这里开始</h3><p>检查完成后，照片与报告会一起保存在这里。<br>尚无 AI 配置？也可以体验完整演示流程。</p><a href="#inspect" class="button small">创建第一份检查记录 ↗</a></div>'}</section>
-    <section><div class="section-heading"><h2>三个步骤，留下清晰记录</h2></div><div class="panel"><ol class="steps"><li><b>01</b><div><strong>为房屋建立档案</strong><p>记录房龄、结构与所在地区</p></div></li><li><b>02</b><div><strong>上传照片，补充现场信息</strong><p>记录异常位置、时间和变化情况</p></div></li><li><b>03</b><div><strong>保存报告，了解后续步骤</strong><p>整理观察依据，必要时寻求专业复核</p></div></li></ol></div></section></div>
-    <div class="notice"><span>ⓘ</span><p>这里提供照片辅助观察与信息整理，无法仅凭照片判断房屋结构安全。检查记录不构成专业鉴定结论；演示模式不进行图像识别。</p></div>`;
-}
-function houseCard(h) {
-  const count = state.reports.filter(r => r.houseId === h.id).length;
-  return `<article class="house-card"><div class="house-card-top"><span class="property-icon">⌂</span><span class="pill">${count} 份记录</span></div><h3>${escape(h.name)}</h3><p>${escape(h.region)}</p><dl class="house-meta"><div><dt>建成年份</dt><dd>${h.year}</dd></div><div><dt>地上层数</dt><dd>${h.floors} 层</dd></div><div><dt>结构类型</dt><dd>${escape(h.structure)}</dd></div></dl><div class="card-actions"><a class="text-button" href="#house/${h.id}">查看档案 ↗</a><a class="button small" href="#inspect/${h.id}">发起检查</a></div></article>`;
-}
-function houses() { app.innerHTML = heading('房屋档案', '每一栋房屋，都值得拥有一份持续更新的记录。', addButton()) + (state.houses.length ? `<div class="cards">${state.houses.map(houseCard).join('')}</div>` : emptyHouse()); }
-function houseDetail(id) {
-  const house = state.houses.find(h => h.id === id);
-  if (!house) return missing();
-  const reports = state.reports.filter(r => r.houseId === id);
-  app.innerHTML = heading(escape(house.name), escape(house.region), `<a href="#inspect/${id}" class="button primary">＋ 发起检查</a>`) + `<section class="house-detail-head"><span class="eyebrow">PROPERTY PROFILE</span><p class="muted">建档于 ${date(house.createdAt)}</p><dl class="house-meta"><div><dt>建成年份</dt><dd>${house.year}</dd></div><div><dt>地上层数</dt><dd>${house.floors} 层</dd></div><div><dt>结构类型</dt><dd>${escape(house.structure)}</dd></div></dl></section><div class="section-heading"><h2>历次检查记录</h2><a href="#houses">返回全部档案 ↗</a></div>${reports.length ? `<div class="panel">${reports.map(reportRow).join('')}</div>` : '<div class="panel empty"><h3>尚未进行检查</h3><p>首次检查将为这栋房屋留下观察基线。</p></div>'}<div class="delete-zone"><button class="text-button" data-action="delete-house" data-id="${id}">删除此档案与全部关联记录</button></div>`;
-}
-function inspect(id) {
-  photos = [];
-  app.innerHTML = heading('发起房屋检查', '一份完整的观察记录，从房屋信息和现场照片开始。') + (state.houses.length ? `<div class="check-layout"><form id="inspection-form" class="panel form-panel">
-    <fieldset class="form-section"><legend><span class="step-index">01</span>选择房屋</legend><select name="houseId" aria-label="选择本次检查的房屋" required>${state.houses.map(h => `<option value="${h.id}" ${h.id === id ? 'selected' : ''}>${escape(h.name)} · ${escape(h.region)}</option>`).join('')}</select><button type="button" class="text-button" data-action="add-house">＋ 建立另一栋房屋的档案</button></fieldset>
-    <fieldset class="form-section"><legend><span class="step-index">02</span>上传现场照片</legend><p class="muted">建议同时上传异常近景和所在部位的全景，避免只拍局部。</p><label class="upload-zone"><span class="upload-icon">↥</span><strong>点击选择照片</strong><small>JPG / PNG / WebP · 最多 4 张 · 单张不超过 10 MB</small><input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden></label><div id="photo-list" class="photo-list"></div><p id="photo-status" class="subtle" role="status">上传前会在本机压缩照片。请避免包含人脸、门牌和其他个人信息。</p><label>描述你观察到的情况<textarea name="description" required minlength="8" maxlength="3000" placeholder="例如：二楼窗户右上方有一条斜向裂纹，发现约两周，暂不清楚是否扩大。"></textarea></label></fieldset>
-    <fieldset class="form-section"><legend><span class="step-index">03</span>补充观察信息</legend><p class="muted">这些信息将随照片保存在报告中，帮助理解观察背景。</p>${questionList.map(([key, title, options]) => `<div class="question"><p>${title}</p><div class="options">${options.map(o => `<label class="option"><input type="radio" name="${key}" value="${o}" required><span>${o}</span></label>`).join('')}</div></div>`).join('')}</fieldset>
-    <fieldset class="form-section"><legend><span class="step-index">04</span>生成方式</legend><label>本次检查模式<select name="mode" id="mode-select"><option value="demo">演示模式 · 不调用 AI，不分析照片</option><option value="live" ${config.configured ? '' : 'disabled'}>真实 AI 观察${config.configured ? ' · ' + escape(config.model) : ' · 尚未配置服务'}</option></select></label><p id="mode-info" class="mode-info">演示模式根据填写信息生成示例记录，照片仅存档，不生成图像识别结果。</p><label id="consent-label" class="consent" hidden><input type="checkbox" name="consent"><span>同意将本次房屋信息、照片和描述发送给服务器配置的 AI 服务进行辅助观察。请确认你有权使用这些资料。</span></label></fieldset>
-    <p id="inspection-error" class="error" role="alert"></p><div class="form-actions"><button type="submit" class="button primary" id="generate-button">生成并保存检查报告 ↗</button><span id="generation-status" class="progress-label" role="status"></span></div>
-    </form><aside class="side-guide"><span class="eyebrow">BEFORE YOU START</span><h3>拍清楚，也说清楚</h3><ul><li>在安全、光线充足的位置拍摄。</li><li>近景记录细节，全景交代位置。</li><li>记录发现时间，以及近期变化。</li><li>不同日期的记录有助于后续对照。</li></ul><hr><h3>观察有边界</h3><p>照片不能揭示所有结构问题。这里不会给出“房屋安全”或“可以入住”的结论，也不提供施工加固方案。</p><hr><p>${config.configured ? '真实 AI 模式可用；只有选择并同意后才发送资料。' : '尚未配置 AI 服务。你可以先用演示模式体验建档、上传、问答和报告流程。'}</p></aside></div>` : emptyHouse());
-  const form = $('#inspection-form');
-  if (!form) return;
-  $('#photo-input').addEventListener('change', addPhotos);
-  $('#mode-select').addEventListener('change', () => {
-    const live = $('#mode-select').value === 'live';
-    $('#mode-info').textContent = live ? '本次照片与资料将发送给所配置的外部 AI 服务。模型可能出错，报告会保留不确定性。' : '演示模式根据填写信息生成示例记录，照片仅存档，不生成图像识别结果。';
-    $('#consent-label').hidden = !live;
-    form.elements.consent.required = live;
+const photosFor = async id => user ? (await api('media/' + id, null, user.id)).photos : localMedia(id);
+const loadReport = async row => ({ ...row, photos: await photosFor(row.id) });
+
+function persistDraft(d) {
+  const owner = user;
+  writing = writing.catch(() => {}).then(async () => {
+    if (owner !== user) return;
+    if (owner) sessionDrafts.set(d.houseId, d);
+    else {
+      d.token = await saveDraft(d);
+      if ($('#draft-state') && d === draft) $('#draft-state').textContent = '已保存本机草稿';
+    }
+    if (!drafts.includes(d.houseId)) drafts.push(d.houseId);
   });
-  form.addEventListener('submit', generate);
+  return writing;
 }
-async function compress(file) {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('请选择 JPG、PNG 或 WebP 照片');
-  if (file.size > 10 * 1024 * 1024) throw new Error('单张原始照片不能超过 10 MB');
-  const bitmap = await createImageBitmap(file).catch(() => { throw new Error('照片无法读取，请换一张图片'); });
-  const scale = Math.min(1, 1400 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas'); canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
-  const ctx = canvas.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
-  return canvas.toDataURL('image/jpeg', .82);
+function schedule() {
+  clearTimeout(draftTimer);
+  queued = true;
+  if ($('#draft-state')) $('#draft-state').textContent = user ? '草稿仅在当前页面保留' : '正在保存…';
+  draftTimer = setTimeout(() => flush().catch(showError), 260);
 }
-async function addPhotos(event) {
+async function flush() {
+  clearTimeout(draftTimer);
+  if (queued && draft) {
+    queued = false;
+    saving++;
+    try { await persistDraft(draft); }
+    catch (e) {
+      queued = true;
+      if ($('#draft-state')) $('#draft-state').textContent = '草稿未保存';
+      throw e;
+    } finally { saving--; }
+  } else {
+    await writing.catch(() => {});
+    ensure(!queued, '草稿保存失败。可先复制现场描述，刷新后读取最新草稿。');
+  }
+}
+function pullDraft() {
+  const form = $('#inspection');
+  if (!form || !draft) return;
+  const values = Object.fromEntries(new FormData(form));
+  if (values.concern && values.concern !== draft.concern) delete draft.answers.detail;
+  for (const key of ['spot','description','observedAt','concern','due']) {
+    if (key in values) draft[key] = values[key];
+  }
+  for (const key of ['urgency','detail','onset','change','event','location']) {
+    if (key in values) draft.answers[key] = values[key];
+  }
+}
+function renderStep() {
+  const spots = [...new Set(state.reports.filter(r => r.houseId === house.id && r.spot).map(r => r.spot))];
+  content.innerHTML = inspection(house, draft, spots, user, config);
+  focusPage();
+}
+function focusPage() {
+  content.focus({preventScroll:true});
+  window.scrollTo(0,0);
+}
+function redrawPhotos() {
+  $('#photos').innerHTML = inspectPhotos(draft);
+  $('#inspect-drop').hidden = draft.photos.length >= 4;
+}
+
+async function photoDialog(url, old = null, index = -1, quick = false, sample = false) {
+  const own = draft;
+  await openCrop({ url, old, quick, sample, modal,
+    complete: async (photo, note) => {
+      if (quick) {
+        cropCarry = { photo, note };
+        close();
+        go('inspect');
+      } else {
+        ensure(own && draft === own, '检查已切换');
+        if (index < 0) index = own.photos.length;
+        own.photos[index] = photo;
+        own.notes[index] = note;
+        redrawPhotos();
+        schedule();
+        await flush();
+        close();
+      }
+    }
+  });
+}
+async function example() {
+  const row = sampleDraft();
+  const h = { name: '示例小楼', id: crypto.randomUUID(), createdAt:new Date().toISOString(), year: 2008,
+    structure:'钢筋混凝土结构', region:'示例地区', floors:2 };
+  return makeLocalReport(row, h, [await analyze(row.photos[0], 'concrete')]);
+}
+function chooser() {
+  const carried = cropCarry ? `<div class="item carried"><img src="${cropCarry.photo}" alt="待添加照片"><div class="grow">
+    <b>本次快速观察</b><small>选择一栋房屋，照片将加入草稿。</small></div>${btn('移除', 'forget-quick','','plain')}</div>` : '';
+  return head('选择房屋', '每栋房屋单独保存检查记录。', state.houses.length ? add() : '') + carried +
+    (state.houses.length ? '<div class="rows">' + state.houses.map(h =>
+      homeRow(h, state.reports, drafts.includes(h.id))).join('') + '</div>' : noHouses());
+}
+function filter() {
+  $('#results').innerHTML = filterReports(state.reports,$('#search').value,$('#filter-house').value,$('#filter-state').value);
+}
+function navState(page) {
+  const path = ({ house:'houses',report:'reports',compare:'reports',example:'reports' })[page] || page;
+  $('.account').innerHTML = icon(user?'profile':'lock',17) + `<span>${user ? esc(user.name) : '本机数据'}</span>`;
+  for (const a of $$('[data-nav]')) {
+    if (a.dataset.nav === path) a.setAttribute('aria-current','page');
+    else a.removeAttribute('aria-current');
+  }
+  document.title = ((nav.find(n => n[0]===path)?.[1]) ?? (path === 'guide' ? '使用说明' : '数据与账号')) + ' · SBHS-AI';
+}
+
+async function route() {
+  if (location.hash === '#content') {
+    history.replaceState(null, '', active || location.pathname);
+    content.focus();
+    return;
+  }
+  const seq = ++routeId;
+  const nextHash = location.hash;
+  try {
+    if (draft) await flush();
+    if (seq !== routeId) return;
+    active = nextHash;
+    const [page, id, other] = (active.slice(1) || 'dashboard').split('/');
+    close();
+    current = null; compare = null; draft = null; house = null;
+    if (page !== 'inspect') cropCarry = null;
+    content.innerHTML = '<p class="loading" role="status">正在读取…</p>';
+    navState(page);
+    let html;
+    const h = state.houses.find(h => h.id === id);
+    if (page === 'dashboard') html = dashboard(state, drafts, user);
+    else if (page === 'houses') html = head('房屋档案','每栋房屋的基本信息与历次检查。',state.houses.length?add():'') +
+      (state.houses.length ? '<div class="rows">' + state.houses.map(h => homeRow(h,state.reports,drafts.includes(h.id))).join('') + '</div>' : noHouses());
+    else if (page === 'house' && h) {
+      house = h;
+      html = housePage(h, state.reports, drafts.includes(id));
+    } else if (page === 'inspect' && !id) html = chooser();
+    else if (page === 'inspect' && h) {
+      const saved = user ? sessionDrafts.get(h.id) : await draftOf(h.id);
+      const ref = other && state.reports.find(r => r.id === other && r.houseId === h.id);
+      const d = saved || newDraft(h.id, ref);
+      if (ref && seq === routeId) toast(saved ? '这栋房屋有未完成的检查，已为你恢复草稿。' : '已带入上次的位置和现象，请补充本次记录。');
+      if (seq !== routeId) return;
+      draft = d;
+      house = h;
+      if (cropCarry) {
+        if (draft.photos.length < 4 && !draft.photos.includes(cropCarry.photo)) {
+          draft.photos.push(cropCarry.photo); draft.notes.push(cropCarry.note); draft.step = 1;
+          schedule();
+          toast('照片已加入检查，请补充现场信息');
+        } else toast('草稿照片已满或已添加过这张照片');
+        cropCarry = null;
+      }
+      renderStep();
+      return;
+    } else if (page === 'reports') html = reportLibrary(state);
+    else if (page === 'example' || page === 'report') {
+      const row = state.reports.find(r => r.id === id);
+      if (row || page === 'example') {
+        const report = page === 'example' ? await example() : await loadReport(row);
+        if (seq !== routeId) return;
+        current = report;
+        html = reportPage(current, state.reports, page === 'example');
+      }
+    } else if (page === 'compare') {
+      const a = state.reports.find(r => r.id === id), b = state.reports.find(r => r.id === other);
+      if (a && b && id !== other && a.houseId === b.houseId) {
+        const rows = await Promise.all([loadReport(a),loadReport(b)]);
+        if (seq !== routeId) return;
+        compare = { a:rows[0], b:rows[1] };
+        html = comparison(compare.a, compare.b, state.reports);
+      }
+    } else if (page === 'guide') html = guidePage();
+    else if (page === 'settings') html = settingsPage(user,state,config);
+    if (seq !== routeId) return;
+    content.innerHTML = html || missing();
+    if ($('#results')) filter();
+    connection();
+    focusPage();
+  } catch (e) {
+    if (seq !== routeId) return;
+    if (queued && draft) {
+      history.replaceState(null,'',active);
+      showError(e);
+    } else content.innerHTML = empty('暂时无法打开',e.message,btn('重新读取','refresh','history'));
+  }
+}
+
+async function handleInspection(form) {
+  pullDraft();
+  ensure(draft.answers.urgency !== emergency[2], '请立即撤离，暂停检查');
+  if (draft.step === 1) {
+    ensure(draft.spot.trim() && draft.description.trim(), '请填写具体位置和现场描述');
+  }
+  if (draft.step === 2) ensure(draft.photos.length > 0, '至少添加一张照片');
+  if (draft.step !== 3) {
+    draft.step++;
+    schedule(); await flush();
+    renderStep();
+    return;
+  }
+  await flush();
+  const button = $('button[type=submit]', form);
+  const label = button.innerHTML;
+  try {
+    button.textContent = '正在保存…';
+    const report = makeLocalReport(draft, house, draft.notes);
+    if (form.elements.consent?.checked) {
+      const external = await api('inspect', { mode:'live', consent:true, photos: draft.photos }, user.id);
+      report.mode = 'live';
+      report.model = config.model;
+      report.observations = external.observations;
+      report.summary = external.summary;
+    }
+    await commit({ type:'new-report', report, draftToken:draft.token ?? null });
+    draft = null;
+    go('report/' + report.id);
+    toast('报告已保存');
+  } finally { button.innerHTML = label; }
+}
+async function houseSubmit(values) {
+  const h = { ...values, name: values.name.trim(), region: values.region.trim(),
+    year: values.year ? Number(values.year) : null, floors: Number(values.floors),
+    id: editing ? house.id : crypto.randomUUID(), createdAt: editing ? house.createdAt : new Date().toISOString() };
+  ensure(h.name, '请填写房屋名称');
+  ensure(!state.houses.some(item => item.id !== h.id && item.name === h.name), '已存在同名档案，请换个名称');
+  await commit({ type:editing ? 'edit-house' : 'new-house', house:h });
+  close();
+  const inspect = location.hash === '#inspect';
+  go((inspect ? 'inspect/' : 'house/') + h.id);
+  toast(editing ? '档案已更新' : '已建立房屋档案');
+}
+function clearPrivate() {
+  clearTimeout(draftTimer);
+  queued = false;
+  sessionDrafts.clear();
+  backupParts = [];
+  user = current = compare = draft = cropCarry = house = state = null;
+  drafts = [];
+  routeId++;
+  close();
+  content.replaceChildren();
+}
+async function switchUser(value) {
+  clearPrivate();
+  user = value;
+  await refresh();
+  history.replaceState(null,'','#settings');
+  await route();
+}
+const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sbhs-session') : null;
+function newSession() { channel?.postMessage('changed'); }
+async function authenticate(type, values) {
+  ensure(!Object.hasOwn(values,'repeat') || values.repeat === values.password,'两次密码不一致');
+  delete values.repeat;
+  const data = await api(type,values,user?.id);
+  newSession();
+  await switchUser(data.user ?? null);
+  if (data.recovery) {
+    modal(`${dialogTitle('请单独保存恢复码')}<p>忘记密码时需要使用，关闭后无法再次查看。请勿与他人分享。</p>
+      <code class="recovery">${esc(data.recovery)}</code>${actions(btn('我已保存','close','check','primary'))}`);
+  } else toast(data.user ? '已登录' : '账号已删除');
+}
+document.addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.target;
+  const values = Object.fromEntries(new FormData(form));
+  run(async () => {
+    if (form.id === 'house-form') await houseSubmit(values);
+    if (form.id === 'inspection') await handleInspection(form);
+    if (form.id === 'follow-form') {
+      await commit({ type:'follow',id:current.id,followUp:{...values,done:!!values.done} });
+      await route();
+      $('#follow')?.scrollIntoView({block:'center'});
+      toast('已更新跟进记录');
+    }
+    if (form.id === 'auth') await authenticate(form.dataset.type, values);
+  });
+});
+
+function showPhoto(button) {
+  const r = current || [compare.a, compare.b].find(item => item.id === button.dataset.id);
+  const i = Number(button.dataset.i), note = r.notes?.[i];
+  modal(`${dialogTitle('照片 ' + (i+1))}
+    <div class="enlarged"><img id="big-image" src="${r.photos[i]}" alt="${esc(titleOf(r))}">
+    <canvas id="big-region" hidden></canvas></div>
+    ${note?.kind === 'concrete' ? `<p>${esc(outcomeLabels[note.outcome])}</p>
+      <label class="check"><input type="checkbox" id="toggle-region">显示当时选择的区域</label>` : ''}
+    ${location.hash==='#example'?source:''}`, 'large-dialog');
+  const input = $('#toggle-region');
+  if (input) input.onchange = () => {
+    const image = $('#big-image'), canvas = $('#big-region');
+    drawBox(canvas, image, note.box);
+    image.hidden = input.checked;
+    canvas.hidden = !input.checked;
+  };
+}
+async function backupPart(index) {
+  const owner = user;
+  const output = await makePart(backupParts[index],loadReport,async () =>
+    (owner ? await api('workspace',null,owner.id) : await localState()).revision);
+  ensure(user === owner, '账号已切换');
+  const suffix = backupParts.length>1 ? '-' + (index+1) + 'of' + backupParts.length : '';
+  download(output,'SBHS-备份-' + localDay() + suffix + '.json');
+}
+async function backup() {
+  const { parts } = partition(state);
+  backupParts = parts;
+  if (parts.length === 1) return backupPart(0);
+  modal(dialogTitle('分批导出备份') + `<p>照片较多。请分别下载全部 ${parts.length} 个文件，恢复时可按任意顺序逐个导入。</p>
+    <div class="stack backup-list">${parts.map((part,i) =>
+      btn('下载第 ' + (i+1) + ' 份 · ' + part.reports.length + ' 个报告', 'backup-part','export','outline',`data-i="${i}"`)).join('')}</div>${error}`);
+}
+async function importFile(file) {
+  ensure(file.size <= maxBackup, '备份文件不能超过 100 MB');
+  let raw;
+  try { raw = JSON.parse(await file.text()); }
+  catch { throw new Error('无法读取，请使用 JSON 格式的完整备份'); }
+  const data = readBackup(raw);
+  ensure(data.houses.length > 0, '备份中没有房屋档案');
+  ask('确认导入', '将添加 ' + data.houses.length + ' 栋房屋和 ' + data.reports.length + ' 份报告到' +
+    (user ? '账号中，并上传照片到本机服务。' : '本机工作空间。') + '请只导入你信任的文件。', '导入', async () => {
+      await commit({type:'restore',data:{...data,version:2}});
+      go('houses');
+      toast('备份已导入');
+    });
+}
+
+async function actionOf(button) {
+  const action = button.dataset.action;
+  const index = Number(button.dataset.i);
+  switch (action) {
+    case 'close': close(); break;
+    case 'reconnect': {
+      const updated = await api('status');
+      if (updated.user?.id !== user?.id) {
+        toast('账号状态已有变化，请保存当前内容后刷新页面');
+        break;
+      }
+      config = updated;
+      connection();
+      if (location.hash==='#settings') await route();
+      toast('已连接到服务');
+      break;
+    }
+    case 'refresh': await refresh(); await route(); break;
+    case 'add-house':
+    case 'edit-house':
+      editing = action === 'edit-house';
+      modal(houseForm(editing ? house : {}, location.hash === '#inspect')); break;
+    case 'remove-house':
+      ask('删除这栋房屋？','将一并删除“' + house.name + '”的所有报告、照片和草稿，无法撤销。','确认删除', async () => {
+        await commit({type:'remove-house',id:house.id}); go('houses'); toast('房屋档案已删除');
+      }, true); break;
+    case 'read-latest':
+      ask('重新读取草稿？','当前页面未保存的输入会丢失。其他页面已保存的内容不会被改动。','重新读取',async () => {
+        clearTimeout(draftTimer);
+        queued = false;
+        await writing.catch(() => {});
+        draft = null;
+        await refresh();
+        await route();
+      });
+      break;
+    case 'discard':
+      ask('放弃本次检查？','将清除当前草稿和其中的照片，已保存的报告不受影响。','放弃草稿', async () => {
+        clearTimeout(draftTimer); queued = false; await writing.catch(() => {});
+        if (!user) await clearDraft(house.id,draft?.token);
+        else sessionDrafts.delete(house.id);
+        draft = null;
+        drafts = user ? Array.from(sessionDrafts.keys()) : await listDrafts();
+        go('dashboard');
+      },true); break;
+    case 'prev':
+      pullDraft(); draft.step--; schedule(); await flush(); renderStep(); break;
+    case 'remove-photo':
+      draft.photos.splice(index,1); draft.notes.splice(index,1);
+      redrawPhotos(); schedule(); await flush(); break;
+    case 'edit-photo':
+      await photoDialog(draft.photos[index],draft.notes[index],index); break;
+    case 'quick-example':
+      await photoDialog('/vision/example.jpg',null,-1,true,true); break;
+    case 'forget-quick':
+      cropCarry = null; await route(); break;
+    case 'example': close(); go('example'); break;
+    case 'zoom': showPhoto(button); break;
+    case 'pdf': {
+      const previous = button.innerHTML;
+      button.textContent = '正在排版…';
+      const report = current, sample = location.hash === '#example';
+      try {
+        const { renderPDF } = await import('./pdf.js');
+        const blob = await renderPDF(report, sample);
+        ensure(report === current,'工作空间已切换');
+        saveBlob(blob,'SBHS-' + (sample ? '示例' : '观察') + '报告-' + report.id.slice(0,8) + '.pdf');
+      } finally { button.innerHTML = previous; }
+      break;
+    }
+    case 'print': window.print(); break;
+    case 'export-report':
+      download({version:2,exportedAt:new Date().toISOString(),houses:[current.house],reports:[current]},
+        'SBHS-报告-' + current.id.slice(0,8) + '.json'); break;
+    case 'remove-report':
+      ask('删除报告？','这份检查报告、照片和跟进记录将被永久删除。','确认删除', async () => {
+        await commit({type:'remove-report',id:current.id}); go('reports'); toast('报告已删除');
+      },true); break;
+    case 'follow': modal(followForm(current.followUp)); break;
+    case 'reset-filter':
+      $('#search').value = $('#filter-house').value = $('#filter-state').value = ''; filter(); break;
+    case 'slider': {
+      const { inspectPair } = await import('./compare.js');
+      inspectPair(compare, modal, dialogTitle);
+      break;
+    }
+    case 'compare-pic': {
+      const side = button.dataset.side;
+      $('.compare-images[data-side="' + side + '"]').innerHTML = media(compare[side],index);
+      for (const b of $$('button',button.parentElement)) b.setAttribute('aria-pressed',b===button);
+      break;
+    }
+    case 'export-all': await backup(); break;
+    case 'backup-part':
+      await backupPart(index);
+      button.textContent = '第 ' + (index+1) + ' 份已发起下载 · 重新下载';
+      break;
+    case 'login': case 'signup': case 'password': case 'recover': case 'delete-account':
+      modal(authForm(action)); break;
+    case 'logout':
+      await api('logout',{},user.id);
+      newSession(); await switchUser(null); toast('已退出账号'); break;
+  }
+}
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-action]');
+  if (!button || ['use-crop','quick-start','accept'].includes(button.dataset.action)) return;
+  event.preventDefault();
+  run(() => actionOf(button));
+});
+document.addEventListener('input', event => {
+  if (event.target.closest('#inspection') && event.target.type !== 'file') {
+    pullDraft();
+    if (draft.step===1) {
+      const paused = draft.answers.urgency === emergency[2];
+      $('#urgent').hidden = !paused;
+      $('.below-form').hidden = paused;
+      $('#first-fields').hidden = $('#proceed').hidden = paused;
+      for (const field of $$('input,textarea',$('#first-fields'))) field.disabled = paused;
+    }
+    schedule();
+  } else if (event.target.id==='search') filter();
+});
+
+async function choose(files, quick) {
+  if (!files.length) return;
+  if (quick) {
+    ensure(files.length === 1,'快速观察一次只处理一张照片');
+    return photoDialog(await compress(files[0]),null,-1,true);
+  }
+  ensure(draft.photos.length + files.length <= 4,'一次检查最多 4 张照片，请减少选择数量');
+  const errors = [];
+  for (const file of files) {
+    try {
+      const photo = await compress(file);
+      ensure(!draft.photos.includes(photo), '已跳过重复照片');
+      const note = await analyze(photo);
+      draft.photos.push(photo);
+      draft.notes.push(note);
+      redrawPhotos(); schedule();
+    } catch (e) { errors.push(e.message); }
+  }
+  await flush();
+  if (errors.length) throw new Error(errors.join(' '));
+  if (files.length === 1 && draft.concern === '裂纹') {
+    const i = draft.photos.length - 1;
+    await photoDialog(draft.photos[i], draft.notes[i], i);
+  }
+}
+document.addEventListener('change', event => {
   const input = event.target;
-  const files = [...input.files];
-  if (photos.length + files.length > 4) { toast('最多上传 4 张照片，请减少选择数量'); input.value = ''; return; }
-  input.disabled = true; $('#generate-button').disabled = true; $('#photo-status').textContent = '正在本机处理照片…';
-  try { const added = await Promise.all(files.map(compress)); photos.push(...added); renderPhotos(); }
-  catch (e) { toast(e.message); }
-  finally { input.disabled = false; input.value = ''; $('#generate-button').disabled = false; $('#photo-status').textContent = `已选择 ${photos.length} 张照片。照片保存在当前浏览器，真实 AI 模式仅在确认后发送。`; }
-}
-function renderPhotos() { $('#photo-list').innerHTML = photos.map((p, i) => `<div class="photo-item"><img src="${p}" alt="本次检查照片 ${i + 1}"><button type="button" data-action="remove-photo" data-index="${i}" aria-label="移除第 ${i + 1} 张照片">×</button></div>`).join(''); }
-async function generate(event) {
-  event.preventDefault(); if (busy) return;
-  const form = event.target, data = new FormData(form);
-  const error = $('#inspection-error'); error.textContent = '';
-  if (!photos.length) { error.textContent = '请至少上传一张现场照片。'; return; }
-  const input = { house: state.houses.find(h => h.id === data.get('houseId')), photos: [...photos], description: data.get('description').trim(), answers: Object.fromEntries(questionList.map(([key]) => [key, data.get(key)])), mode: data.get('mode'), consent: data.get('consent') === 'on' };
-  busy = true; form.inert = true; $('#generation-status').textContent = input.mode === 'live' ? 'AI 正在观察照片，通常需要十几秒…' : '正在整理并保存记录…';
-  try {
-    const response = await fetch('/api/inspect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: AbortSignal.timeout(75000) });
-    const report = await response.json(); if (!response.ok) throw new Error(report.error || '生成失败');
-    report.photos = input.photos;
-    await persist({ ...state, reports: [report, ...state.reports] });
-    busy = false; location.hash = '#report/' + report.id; toast('检查报告已保存到本地工作空间');
-  } catch (e) { error.textContent = e.name === 'TimeoutError' ? '请求超时，未保存报告。请稍后重试。' : e.message || '连接失败，请检查本地服务是否运行。'; }
-  finally { busy = false; if (form.isConnected) { form.inert = false; $('#generation-status').textContent = ''; } }
-}
-function reports() {
-  app.innerHTML = heading('检查报告', '保留每次观察的依据，也记录我们还不知道的事情。', '<a href="#inspect" class="button primary">＋ 发起检查</a>') + (state.reports.length ? `<div class="panel">${state.reports.map(reportRow).join('')}</div>` : '<div class="panel empty"><div class="empty-icon">▤</div><h3>还没有检查报告</h3><p>完成一次检查后，就可以在这里查看和导出记录。</p><a href="#inspect" class="button">开始第一次检查 ↗</a></div>');
-}
-function reportDetail(id) {
-  const r = state.reports.find(r => r.id === id); if (!r) return missing();
-  app.innerHTML = `<div class="report-title"><a class="text-button" href="#house/${r.houseId}">← 返回房屋档案</a><span class="eyebrow">OBSERVATION REPORT</span>${heading('一份有据可循的房屋观察', '照片、现场信息与后续步骤，归档在一起。', modePill(r))}</div><div class="report-layout"><article class="report-paper"><h2>${escape(r.house.name)}</h2><div class="report-meta">${escape(r.house.region)} · ${r.house.year} 年建成 · ${r.house.floors} 层 · ${escape(r.house.structure)}<br>记录时间：${date(r.createdAt)}<br>报告编号：${r.id.slice(0, 8).toUpperCase()} · ${r.mode === 'demo' ? '演示记录，未分析图片' : 'AI 辅助观察，需人工复核'}</div><div class="priority-box"><strong>${escape(r.priority)}</strong><p>${escape(r.priorityBasis)}</p></div><section class="report-block"><h3>01 / 记录摘要</h3><p>${escape(r.summary)}</p></section><section class="report-block"><h3>02 / 现场描述与补充信息</h3><p>${escape(r.description)}</p><ul>${questionList.map(([key, title]) => `<li>${title} ${escape(r.answers[key])}</li>`).join('')}</ul></section>${[['03 / ' + (r.mode === 'demo' ? '已归档信息' : '照片辅助观察'), r.observations], ['04 / 尚不能确认', r.uncertainties], ['05 / 后续步骤建议', r.suggestions]].map(([title, lines]) => `<section class="report-block"><h3>${title}</h3><ul>${lines.map(x => `<li>${escape(x)}</li>`).join('')}</ul></section>`).join('')}<section class="report-block"><h3>06 / 本次照片</h3><div class="report-photos">${r.photos.map((p, i) => `<img src="${p}" alt="归档照片 ${i + 1}">`).join('')}</div></section><div class="report-disclaimer">${escape(r.disclaimer)}</div></article><aside class="report-side"><div class="panel"><span class="eyebrow">KEEP A RECORD</span><h3>保存与分享</h3><button class="button primary" data-action="print">打印 / 另存为 PDF ↗</button><button class="button" data-action="export-report" data-id="${r.id}">导出报告数据 ↓</button><p>分享前请检查照片和档案中是否包含个人信息。导出的数据包含本次照片。</p></div><div class="panel"><h3>持续观察，留下变化</h3><p>后续可为同一栋房屋新增检查，记录不同日期的情况。系统保留历次记录，暂不自动判断变化幅度。</p><a class="text-button" href="#inspect/${r.houseId}">为这栋房屋再次检查 ↗</a></div><button class="text-button" data-action="delete-report" data-id="${r.id}">删除这份报告</button></aside></div>`;
-}
-function missing() { app.innerHTML = '<div class="panel empty"><h2>没有找到这份记录</h2><p>记录可能已被删除，或属于另一个浏览器。</p><a href="#dashboard" class="button">返回工作台</a></div>'; }
-function route() {
-  const [page = 'dashboard', id] = location.hash.slice(1).split('/');
-  const current = ['house', 'houses'].includes(page) ? 'houses' : page === 'report' ? 'reports' : page;
-  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === current));
-  $('#breadcrumb').textContent = ({ dashboard: '工作台', houses: '房屋档案', inspect: '发起检查', reports: '检查报告' })[current] || '工作台';
-  if (page === 'houses') houses(); else if (page === 'house') houseDetail(id); else if (page === 'inspect') inspect(id); else if (page === 'reports') reports(); else if (page === 'report') reportDetail(id); else dashboard();
-  window.scrollTo(0, 0);
-}
-document.addEventListener('click', async event => {
-  const target = event.target.closest('[data-action]'); if (!target) return;
-  const { action, id, index } = target.dataset;
-  try {
-    if (action === 'add-house') { $('#house-error').textContent = ''; $('#house-form').reset(); $('#house-form').elements.year.max = new Date().getFullYear(); $('#house-dialog').showModal(); }
-    if (action === 'remove-photo') { photos.splice(Number(index), 1); renderPhotos(); $('#photo-status').textContent = `已选择 ${photos.length} 张照片。`; }
-    if (action === 'print') window.print();
-    if (action === 'export-report') download(state.reports.find(r => r.id === id), `house-report-${id.slice(0, 8)}.json`);
-    if (action === 'delete-report' && confirm('确定删除这份检查报告及其照片？此操作无法撤销。')) { await persist({ ...state, reports: state.reports.filter(r => r.id !== id) }); location.hash = '#reports'; toast('报告已删除'); }
-    if (action === 'delete-house' && confirm('确定删除这栋房屋，以及它的全部检查报告和照片？建议先备份。此操作无法撤销。')) { await persist({ houses: state.houses.filter(h => h.id !== id), reports: state.reports.filter(r => r.houseId !== id) }); location.hash = '#houses'; toast('房屋档案及关联报告已删除'); }
-  } catch (e) { toast(e.message); }
-});
-$('#close-dialog').addEventListener('click', () => $('#house-dialog').close());
-$('#house-form').addEventListener('submit', async event => {
-  event.preventDefault(); const data = Object.fromEntries(new FormData(event.target));
-  if (!data.name.trim() || !data.region.trim()) { $('#house-error').textContent = '请填写房屋名称和所在地区'; return; }
-  const house = { id: crypto.randomUUID(), name: data.name.trim(), region: data.region.trim(), year: Number(data.year), floors: Number(data.floors), structure: data.structure, createdAt: new Date().toISOString() };
-  const button = event.target.querySelector('[type=submit]'); button.disabled = true;
-  try { await persist({ ...state, houses: [house, ...state.houses] }); $('#house-dialog').close(); if (location.hash.startsWith('#inspect')) inspect(house.id); else { location.hash = '#houses'; houses(); } toast('房屋档案已建立'); }
-  catch (e) { $('#house-error').textContent = e.message; } finally { button.disabled = false; }
-});
-$('#export-all').addEventListener('click', () => download({ version: 1, exportedAt: new Date().toISOString(), ...state }, 'home-observatory-backup.json'));
-function validateBackup(data) {
-  if (data.version !== 1 || !Array.isArray(data.houses) || !Array.isArray(data.reports) || data.houses.length > 1000 || data.reports.length > 1000) throw new Error('备份格式不正确');
-  const ids = new Set();
-  for (const h of data.houses) {
-    if (!/^[a-f0-9-]{36}$/i.test(h.id) || ids.has(h.id) || !h.name || typeof h.name !== 'string' || h.name.length > 50 || typeof h.region !== 'string' || h.region.length > 100 || !Number.isInteger(h.year) || h.year < 1800 || h.year > 2100 || !Number.isInteger(h.floors) || h.floors < 1 || h.floors > 100 || typeof h.structure !== 'string' || h.structure.length > 50 || !Number.isFinite(Date.parse(h.createdAt))) throw new Error('备份中的房屋资料不完整');
-    ids.add(h.id);
+  if (input.type === 'file') {
+    const files = [...input.files];
+    input.value = '';
+    if (files.length) run(() => input.id==='import' ? importFile(files[0]) : choose(files,input.id==='quick-file'));
   }
-  const reportIds = new Set();
-  for (const r of data.reports) {
-    if (!/^[a-f0-9-]{36}$/i.test(r.id) || reportIds.has(r.id) || !ids.has(r.houseId) || r.house?.id !== r.houseId || !['demo', 'live'].includes(r.mode) || !Number.isFinite(Date.parse(r.createdAt)) || !Array.isArray(r.photos) || !r.photos.length || r.photos.length > 4 || r.photos.some(p => typeof p !== 'string' || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p) || p.length > 2200000)) throw new Error('备份中的报告或照片格式不正确');
-    for (const key of ['summary', 'description', 'priority', 'priorityBasis', 'disclaimer']) if (typeof r[key] !== 'string' || r[key].length > 5000) throw new Error('备份中的报告内容不完整');
-    for (const key of ['observations', 'uncertainties', 'suggestions']) if (!Array.isArray(r[key]) || r[key].some(x => typeof x !== 'string' || x.length > 5000)) throw new Error('备份中的报告条目不完整');
-    if (!r.answers || questionList.some(([key, , opts]) => !opts.includes(r.answers[key]))) throw new Error('备份中的补充问答不完整');
-    if (typeof r.house.name !== 'string' || typeof r.house.region !== 'string' || typeof r.house.structure !== 'string' || !Number.isInteger(r.house.year) || !Number.isInteger(r.house.floors)) throw new Error('备份中的报告房屋快照不完整');
-    reportIds.add(r.id);
+  if (input.id==='filter-house' || input.id==='filter-state') filter();
+  if (input.dataset.compare) {
+    go('compare/' + $('[data-compare=a]').value + '/' + $('[data-compare=b]').value);
   }
-  return { houses: data.houses, reports: data.reports };
-}
-$('#import-all').addEventListener('change', async event => {
-  const file = event.target.files[0]; if (!file) return;
-  try { if (file.size > 150 * 1024 * 1024) throw new Error('备份文件超过 150 MB'); const next = validateBackup(JSON.parse(await file.text())); if (confirm(`恢复 ${next.houses.length} 栋房屋和 ${next.reports.length} 份报告？将替换当前工作空间，建议先备份。`)) { await persist(next); route(); toast('备份已恢复'); } }
-  catch (e) { toast(e instanceof SyntaxError ? '这不是有效的 JSON 备份文件' : e.message); }
-  finally { event.target.value = ''; }
 });
-window.addEventListener('hashchange', () => { if (busy) { toast('检查正在生成，请等待完成后再切换页面'); return; } route(); });
-window.addEventListener('beforeunload', event => { if (busy) { event.preventDefault(); event.returnValue = ''; } });
-try { state = await load(); $('#nav-count').textContent = state.houses.length; try { config = await (await fetch('/api/status')).json(); } catch { toast('服务状态暂不可用，请确认本地服务正在运行'); } route(); }
-catch (e) { app.innerHTML = `<div class="panel empty"><h2>工作空间暂时无法打开</h2><p>${escape(e.message)}</p></div>`; }
+for (const name of ['dragover','dragleave','drop']) document.addEventListener(name, event => {
+  const drop = event.target.closest('.drop');
+  if (!drop && !event.dataTransfer?.types.includes('Files')) return;
+  event.preventDefault();
+  if (!drop || drop.hidden || dialog.open) return;
+  drop.classList.toggle('dragging',name === 'dragover');
+  if (name === 'drop') {
+    const files = [...event.dataTransfer.files];
+    run(() => choose(files,drop.id === 'quick-drop'));
+  }
+});
+dialog.addEventListener('cancel', event => {
+  if (busy || $('button:disabled',dialog)) event.preventDefault();
+  else close();
+});
+window.addEventListener('hashchange', () => { if (!busy) route(); });
+window.addEventListener('beforeunload', event => {
+  if (during() || (user && sessionDrafts.size)) { event.preventDefault(); event.returnValue = ''; }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && queued) flush().catch(showError);
+  if (!document.hidden && user) api('workspace',null,user.id).catch(() => {});
+});
+window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+document.addEventListener('storage-blocked', () => {
+  content.innerHTML = empty('请先关闭旧版页面','关闭其他打开此网站的旧版标签页后，系统会继续升级本机档案。');
+});
+function accountChanged() {
+  if (!user) return;
+  clearPrivate();
+  location.reload();
+}
+document.addEventListener('account-changed', accountChanged);
+if (channel) channel.onmessage = accountChanged;
+
+let offlineReady = false;
+function connection() {
+  const offline = !navigator.onLine || config.unreachable;
+  const notice = $('#offline');
+  notice.hidden = !offline;
+  if (offline) {
+    notice.innerHTML = `<p>${user ? '连接中断，账号资料暂时无法同步，请保留此页。' :
+      '当前使用本机档案，账号服务暂不可用。'}${offlineReady ? ' 本机 AI 可离线使用。' : ''}</p>${btn('检查连接','reconnect','history','link')}`;
+  }
+  const status = $('#cache-status');
+  if (status) status.textContent = offlineReady ? '网页和模型已缓存，可以断网使用本机档案。' :
+    '首次使用请保持连接。浏览器允许离线缓存时，网页和模型将保存在此设备。';
+}
+async function registerOffline() {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    const ready = navigator.serviceWorker.ready.then(() => { offlineReady=true; connection(); });
+    await navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'});
+    await ready;
+  } catch { connection(); }
+}
+window.addEventListener('online',connection);
+window.addEventListener('offline',connection);
+async function boot() {
+  try {
+    try { config = await api('status'); }
+    catch { config = {unreachable:true}; }
+    connection();
+    registerOffline();
+    user = config.user || null;
+    await refresh();
+    await route();
+  } catch (e) {
+    content.innerHTML = empty('档案暂时无法打开',e.message,btn('重试','refresh','history'));
+  }
+}
+boot();

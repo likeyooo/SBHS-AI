@@ -1,0 +1,41 @@
+{
+  "unique": 74676,
+  "duplicates": {
+    "sdnet_train -> sdnet_train": 1
+  },
+  "results": {
+    "metu_test": {
+      "positive": 3927,
+      "negative": 3751,
+      "positiveFlagged": 3911,
+      "negativeFlagged": 9,
+      "rejectedPositive": 0,
+      "rejectedNegative": 0,
+      "dark": 0,
+      "bright": 0,
+      "flat": 0
+    },
+    "sdnet_test": {
+      "positive": 766,
+      "negative": 3008,
+      "positiveFlagged": 501,
+      "negativeFlagged": 177,
+      "rejectedPositive": 0,
+      "rejectedNegative": 0,
+      "dark": 0,
+      "bright": 0,
+      "flat": 0
+    },
+    "hu_external": {
+      "positive": 5776,
+      "negative": 12372,
+      "positiveFlagged": 5312,
+      "negativeFlagged": 1438,
+      "rejectedPositive": 0,
+      "rejectedNegative": 58,
+      "dark": 0,
+      "bright": 0,
+      "flat": 58
+    }
+  }
+}

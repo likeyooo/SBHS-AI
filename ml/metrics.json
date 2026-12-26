@@ -1,0 +1,60 @@
+{
+  "threshold": 0.63,
+  "results": {
+    "metu_test": {
+      "n": 7678,
+      "tp": 3911,
+      "fp": 9,
+      "fn": 16,
+      "tn": 3742,
+      "recall": 0.99593,
+      "precision": 0.9977,
+      "specificity": 0.9976,
+      "auc": 0.9999
+    },
+    "metu_val": {
+      "n": 7694,
+      "tp": 3912,
+      "fp": 8,
+      "fn": 24,
+      "tn": 3750,
+      "recall": 0.9939,
+      "precision": 0.99796,
+      "specificity": 0.99787,
+      "auc": 0.99986
+    },
+    "sdnet_test": {
+      "n": 3774,
+      "tp": 501,
+      "fp": 177,
+      "fn": 265,
+      "tn": 2831,
+      "recall": 0.65405,
+      "precision": 0.73894,
+      "specificity": 0.94116,
+      "auc": 0.86859
+    },
+    "sdnet_val": {
+      "n": 3528,
+      "tp": 414,
+      "fp": 140,
+      "fn": 293,
+      "tn": 2681,
+      "recall": 0.58557,
+      "precision": 0.74729,
+      "specificity": 0.95037,
+      "auc": 0.86365
+    },
+    "hu_external": {
+      "n": 18148,
+      "tp": 5312,
+      "fp": 1438,
+      "fn": 464,
+      "tn": 10934,
+      "recall": 0.91967,
+      "precision": 0.78696,
+      "specificity": 0.88377,
+      "auc": 0.9626
+    }
+  }
+}
