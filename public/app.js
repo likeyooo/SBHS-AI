@@ -5,11 +5,13 @@ import { makePart, partition } from './backups.js';
 import { api, clearDraft, download, draftOf, listDrafts, localChange, localMedia, localState, saveBlob, saveDraft } from './storage.js';
 import { analyze, compress, drawBox } from './photo.js';
 import { openCrop } from './crop.js';
+import { installMotion } from './motion.js';
 import { dashboard, comparison, filterReports, housePage, media, noHouses, reportLibrary, reportPage } from './pages.js';
 import { authForm, guidePage, settingsPage } from './help.js';
 import { cancel, dialogTitle, error, followForm, houseForm, inspection, inspectPhotos, newDraft, sampleDraft } from './forms.js';
 
 const content = $('#content'), dialog = $('#dialog');
+const motion = installMotion(content, $('.mast'));
 const nav = [
   ['dashboard','工作台','dash'], ['houses','房屋档案','home'], ['inspect','发起检查','camera'], ['reports','检查报告','report']
 ];
@@ -159,6 +161,7 @@ function renderStep() {
 function focusPage() {
   content.focus({preventScroll:true});
   window.scrollTo(0,0);
+  motion.mount();
 }
 function redrawPhotos() {
   $('#photos').innerHTML = inspectPhotos(draft);
@@ -200,7 +203,10 @@ function chooser() {
       homeRow(h, state.reports, drafts.includes(h.id))).join('') + '</div>' : noHouses());
 }
 function filter() {
-  $('#results').innerHTML = filterReports(state.reports,$('#search').value,$('#filter-house').value,$('#filter-state').value);
+  // Typing in search should update the list immediately, without replaying its entrance.
+  const results = $('#results');
+  motion.clear(results);
+  results.innerHTML = filterReports(state.reports,$('#search').value,$('#filter-house').value,$('#filter-state').value);
 }
 function navState(page) {
   const path = ({ house:'houses',report:'reports',compare:'reports',example:'reports' })[page] || page;
@@ -220,6 +226,13 @@ async function route() {
   }
   const seq = ++routeId;
   const nextHash = location.hash;
+  // Both the bare URL and #dashboard show the same page. Preserve its revealed cards and open tips.
+  if (nextHash !== active && (nextHash || '#dashboard') === (active || '#dashboard') && $('.hero', content)) {
+    active = nextHash;
+    window.scrollTo(0,0);
+    content.focus({preventScroll:true});
+    return;
+  }
   try {
     if (draft) await flush();
     if (seq !== routeId) return;
@@ -534,6 +547,15 @@ async function actionOf(button) {
       newSession(); await switchUser(null); toast('已退出账号'); break;
   }
 }
+// Card whitespace shares the visible primary action. Keep native actions and text selection intact.
+content.addEventListener('click', event => {
+  if (busy || event.defaultPrevented || event.target.closest('a,button,label,input,details,select,textarea') ||
+      !window.getSelection()?.isCollapsed) return;
+  const row = event.target.closest('.home-row');
+  const card = event.target.closest('.card-slot');
+  if (row) $('.rowlink', row).click();
+  else if (card) $('#quick-file, .rowhead a', card)?.click();
+});
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-action]');
   if (!button || ['use-crop','quick-start','accept'].includes(button.dataset.action)) return;

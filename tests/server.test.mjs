@@ -64,7 +64,7 @@ test('local app serves the complete JS graph and trained weights, no server sour
   const policy = home.headers.get('content-security-policy');
   assert.match(policy,/frame-ancestors 'none'/);
   assert.match(policy,/worker-src 'self'/);
-  const urls = new Set(['/app.js','/vision/worker.js','/mark.svg','/style.css','/print.css','/courtyard.jpg',
+  const urls = new Set(['/app.js','/vision/worker.js','/mark.svg','/style.css','/motion.css','/print.css','/courtyard.jpg',
     '/vision/example.jpg','/vision/concrete.json']);
   for (const target of urls) {
     const res = await fetch(url + target);
@@ -89,7 +89,7 @@ test('offline shell list is fingerprinted and excludes credentials, API calls, d
   const code=await (await fetch(url+'/sw.js')).text();
   assert.match(code,/const version = '[a-f0-9]{20}'/);
   const urls=JSON.parse(code.match(/new Set\((\[.*\])\)/)[1]);
-  for (const required of ['/','/manifest.webmanifest','/vision/concrete.json','/vision/worker.js','/pdf.js','/backups.js']) {
+  for (const required of ['/','/manifest.webmanifest','/vision/concrete.json','/vision/worker.js','/pdf.js','/backups.js','/motion.js','/motion.css']) {
     assert.ok(urls.includes(required),required);
   }
   assert.ok(urls.every(p=>!p.startsWith('/api') && !p.startsWith('/data') && !p.startsWith('/.')));

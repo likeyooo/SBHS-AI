@@ -1,0 +1,148 @@
+/* The slot always occupies 80px, so compacting the header cannot change scrollY. */
+html { scroll-padding-top:88px; }
+.mast-slot { position:sticky; top:0; z-index:10; flex:none; height:80px; pointer-events:none; }
+.mast {
+  position:relative; height:80px; pointer-events:auto; background:transparent;
+  box-shadow:0 0 0 transparent;
+  transition:height 200ms ease-out, box-shadow 200ms ease-out, border-color 200ms ease-out;
+}
+/* Only blur the backing layer. The fixed mobile tab bar must stay relative to the viewport. */
+.mast::before {
+  content:""; position:absolute; inset:0; z-index:-1; background:#fff;
+  transition:background-color 200ms ease-out, backdrop-filter 200ms ease-out;
+}
+.mast.is-compact {
+  position:fixed; inset:0 0 auto; height:64px;
+  box-shadow:0 3px 14px rgba(0,0,0,.075); border-color:rgba(38,84,62,.1);
+}
+.mast.is-compact::before {
+  background:rgba(255,255,255,.83);
+  -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
+}
+nav a { transition:color 150ms ease-out; }
+
+/* Interactive list entries and controls share the same short feedback. */
+:is(.btn, .circle, .account, .rows > .item, .thumbs button, .zoom, .choices span) {
+  position:relative; box-shadow:0 0 0 transparent;
+  transition:translate 150ms ease-out, box-shadow 150ms ease-out, background-color 150ms ease-out,
+    border-color 150ms ease-out, color 150ms ease-out;
+}
+:is(.btn, .circle, .account, .rows > .item, .thumbs button, .zoom):not(:disabled) { cursor:pointer; }
+:is(.btn, .circle, .account, .rows > .item, .thumbs button, .zoom, .choices span)::after {
+  /* Bridge the 2px lift so that the bottom edge cannot toggle hover on and off. */
+  content:""; position:absolute; inset:100% 0 auto; height:3px; pointer-events:none;
+}
+.rows > .item { background:white; }
+.rows > .item:first-child { border-radius:calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; }
+.rows > .item:last-child { border-bottom-left-radius:calc(var(--radius) - 1px); border-bottom-right-radius:calc(var(--radius) - 1px); }
+.zoom { border-radius:10px; }
+@media (hover:hover) and (pointer:fine) {
+  :is(.btn, .circle, .account, .rows > .item, .thumbs button, .zoom):not(:disabled):hover,
+  .choices label:hover input:enabled + span {
+    background-color:color-mix(in srgb, var(--rest, transparent) 92%, black 8%);
+    box-shadow:0 6px 15px rgba(0,0,0,.135);
+    z-index:1;
+  }
+  :is(.btn, .circle, .account, .rows > .item, .thumbs button, .zoom):not(:disabled):hover::after,
+  .choices label:hover input:enabled + span::after { pointer-events:auto; }
+  .primary { --rest:var(--green); }
+  .outline, .rows > .item { --rest:white; }
+  .outline:hover { border-color:var(--green); }
+  .paper { --rest:rgba(255,255,255,.82); }
+  .destructive { --rest:var(--danger); }
+  .account[aria-current], .thumbs button[aria-pressed=true] { --rest:var(--tint); }
+  .choices input:checked + span { --rest:#e6f2e6; }
+}
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+  :is(.btn, .circle, .account, .rows > .item, .thumbs button, .zoom):not(:disabled):hover,
+  .choices label:hover input:enabled + span { translate:0 -2px; }
+}
+
+/* One landscape under each pane, with celadon slopes and a warm disc in the distance. */
+.card-slot { min-width:0; display:grid; position:relative; cursor:pointer; }
+.card-plane {
+  position:relative; display:grid; min-width:0; border-radius:22px; isolation:isolate;
+  box-shadow:0 2px 4px rgba(24,62,45,.04), 0 10px 28px rgba(24,62,45,.065);
+  transition:translate 250ms ease-out, box-shadow 250ms ease-out;
+}
+.card-plane::before {
+  content:""; position:absolute; inset:0; border-radius:inherit; z-index:-1;
+  background:
+    radial-gradient(circle at 94% 8%, #ffd99a 0 9%, transparent 9.3%),
+    radial-gradient(ellipse 56% 76% at 102% 127%, #91cab8 0 93%, transparent 93.4%),
+    radial-gradient(ellipse 62% 61% at -8% 106%, #a9d8c6 0 87%, transparent 87.4%),
+    linear-gradient(118deg, #e3f2ea, #f4f8f4 50%, #e3f3f2);
+}
+.home-grid .card-slot:nth-child(even) .card-plane::before {
+  background:
+    radial-gradient(circle at 99% 67%, #ffd0a1 0 10%, transparent 10.4%),
+    radial-gradient(ellipse 92% 107% at 103% 145%, #c5dabe 0 85%, transparent 85.4%),
+    radial-gradient(ellipse 55% 83% at 111% -25%, #b3d8da 0 87%, transparent 87.4%),
+    linear-gradient(124deg,#fbf4e7,#f8f8f1 52%,#f2ecda);
+}
+.glass-card {
+  position:relative; min-width:0; padding:22px 26px 26px; border-radius:inherit;
+  background:rgba(255,255,255,0.15); border:1px solid rgba(255,255,255,.74);
+  -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px);
+  transition:background-color 250ms ease-out;
+  --sub:#40584f; --edge:rgba(27,77,59,.17);
+}
+.glass-card .rowhead { margin-bottom:12px; }
+.quick { display:flex; flex-direction:column; }
+.quick .drop {
+  flex:1; justify-content:center; padding:18px 14px;
+  background:rgba(255,255,255,.26); border:1px dashed rgba(22,90,64,.45);
+}
+.quick .scan-icon, .glass-card .symbol { background:rgba(255,255,255,.72); }
+.quick .drop.dragging { background:#e6f1de; border-color:var(--green); }
+.glass-card .rows { border:0; background:transparent; }
+.glass-card .rows > .item {
+  --rest:rgba(255,255,255,.56); background-color:var(--rest);
+  padding:15px 16px; gap:12px;
+}
+.glass-card .rows .item .btn { --rest:white; }
+.glass-card .quiet { padding:16px 0; }
+.glass-card .intro-list details p { cursor:text; }
+.intro-list details:last-child { border-bottom:0; }
+@media (hover:hover) and (pointer:fine) {
+  .card-slot:hover .card-plane {
+    box-shadow:0 6px 14px rgba(20,57,44,.09), 0 24px 50px rgba(20,57,44,.18);
+  }
+  .card-slot:hover .glass-card { background-color:color-mix(in srgb, rgba(255,255,255,.15) 92%, black 8%); }
+}
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+  .card-slot:hover .card-plane { translate:0 -8px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  /* Only JS-observed items wait. Keep the measured rectangle at its final position. */
+  .reveal-pending { opacity:0; pointer-events:none; }
+  .revealing { animation:reveal 400ms ease-out var(--reveal-delay, 0ms) backwards; }
+  @keyframes reveal {
+    from { opacity:0; transform:translateY(24px); }
+    to { opacity:1; transform:translateY(0); }
+  }
+}
+@media (max-width:920px) {
+  .glass-card { padding:18px; }
+  .glass-card .rows > .item { padding:14px 12px; gap:8px; }
+  .glass-card .rows .small { padding-inline:10px; }
+}
+@media (max-width:760px) {
+  html { scroll-padding-bottom:calc(78px + env(safe-area-inset-bottom)); }
+  .card-plane { border-radius:18px; }
+  .quick .drop { padding:18px 8px; }
+  .glass-card .rowhead { margin-bottom:10px; }
+  .glass-card .intro-list details:last-child:not([open]) summary { padding-bottom:4px; }
+}
+@media (max-width:375px) {
+  .glass-card { padding:14px; }
+  .quick .drop .actions .btn { padding-inline:10px; }
+  .quick .drop p { text-wrap:balance; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .btn:active { transform:none; }
+}
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more) {
+  .mast.is-compact::before, .glass-card, .card-slot:hover .glass-card { background:white; }
+  .card-plane, .glass-card { border-color:var(--edge); }
+}

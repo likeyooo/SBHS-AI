@@ -11,7 +11,7 @@ import { Problem, Limiter, requireInput, checkSecret, nameOf, takeCookie, cookie
 import { externalObservation, validateInspection } from './analysis.mjs';
 
 const assets = new Set(['index.html','app.js','archive.js','backups.js','compare.js','crop.js','domain.js','forms.js','help.js',
-  'pages.js','pdf.js','photo.js','storage.js','ui.js','mark.svg','style.css','print.css','courtyard.jpg','manifest.webmanifest',
+  'pages.js','pdf.js','photo.js','storage.js','ui.js','mark.svg','style.css','motion.css','motion.js','print.css','courtyard.jpg','manifest.webmanifest',
   'vision/analyze.js','vision/features.js','vision/worker.js','vision/example.jpg','vision/concrete.json']);
 const types = { '.webmanifest':'application/manifest+json','.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8',
   '.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.jpg':'image/jpeg','.json':'application/json' };

@@ -67,6 +67,7 @@ node server.mjs
 
 | 位置 | 职责 |
 | --- | --- |
+| [public/motion.js](public/motion.js) · [public/motion.css](public/motion.css) | 工作台卡片、吸顶导航、滚动渐显与减少动态效果支持 |
 | [public/domain.js](public/domain.js) · [public/archive.js](public/archive.js) | 问答、报告生成、备份校验和共享变更逻辑 |
 | [public/vision](public/vision/) · [ml](ml/) | 浏览器推理、模型训练和数据核查 |
 | [public/storage.js](public/storage.js) · [public/pdf.js](public/pdf.js) | 版本迁移、草稿冲突检查、浏览器 PDF 输出 |

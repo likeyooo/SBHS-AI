@@ -6,18 +6,22 @@ import { describeTime } from './compare.js';
 
 const start = () => link('发起检查', 'inspect', 'camera', 'primary');
 export const noHouses = () => empty('还没有房屋档案', '给房屋取个名字，就能把每次检查保存在一起。', add(), 'home');
-const quick = () => `<section class="quick">
+// The outer hit area stays still while the glass and its landscape move together.
+const card = (kind, contents) => `<div class="card-slot"><div class="card-plane">
+  <section class="glass-card ${kind}">${contents}</section>
+</div></div>`;
+
+const quick = () => card('quick', `
   ${rowHead('照片快速观察', '<span class="hint">无需建档</span>')}
   <div class="drop" id="quick-drop">
     <span class="scan-icon">${icon('scan', 30)}</span>
     <div><strong>选一张混凝土近景</strong><p>支持 JPG、PNG、WebP，最大 20 MB</p></div>
     <div class="actions"><label class="btn primary file">${icon('picture', 18)}选择照片<input id="quick-file" type="file" accept="image/jpeg,image/png,image/webp"></label>
     ${btn('试用样片', 'quick-example', null, 'plain')}</div>
-  </div>
-</section>`;
+  </div>`);
 
 function intro() {
-  return `<section class="guidance">
+  return card('guidance', `
     ${rowHead('检查前须知', link('使用说明', 'guide'))}
     <div class="intro-list">
     <details open><summary>${icon('camera')}怎样拍清楚疑点？${icon('next', 16)}</summary>
@@ -25,7 +29,7 @@ function intro() {
     <details><summary>${icon('eye')}本机 AI 能看出什么？${icon('next',16)}</summary>
       <p>仅提示裸露混凝土选区中的疑似裂纹纹理。它会误认、漏检，不能判定房屋安全。</p></details>
     <details><summary>${icon('alert')}遇到哪些情况应立即撤离？${icon('next',16)}</summary><p>${warning}</p></details>
-    </div></section>`;
+    </div>`);
 }
 
 export function dashboard(state, drafts, user) {
@@ -45,15 +49,15 @@ export function dashboard(state, drafts, user) {
     <div class="private">${icon(user ? 'cloud' : 'lock', 15)}${user ? '保存在个人账号 · 本机 AI 处理照片' : '无需登录 · 档案和照片仅保存在当前浏览器'}</div></div>
     </section>
     ${fresh ? '' : `<div class="home-grid workspace">
-      <section>${rowHead('房屋档案', link('全部档案', 'houses'))}
+      ${card('archive', `${rowHead('房屋档案', link('全部档案', 'houses'))}
       <div class="rows">${[...d, ...state.houses.filter(h => !drafts.includes(h.id))].slice(0, 4)
-        .map(h => homeRow(h, state.reports, drafts.includes(h.id))).join('')}</div></section>
-      <section>${rowHead(todo.length ? '跟进计划' : '最近报告', link('全部报告', 'reports'))}
+        .map(h => homeRow(h, state.reports, drafts.includes(h.id))).join('')}</div>`)}
+      ${card('recent', `${rowHead(todo.length ? '跟进计划' : '最近报告', link('全部报告', 'reports'))}
         <div class="rows">${todo.length ? todo.slice(0,4).map(r => `<a class="item" href="#report/${r.id}">
         <div class="grow"><b>${esc(titleOf(r))}</b><small>${esc(r.house.name)} · ${human(r.followUp.due)} 跟进</small></div>
         <span class="tag warm">${label(r)}</span>${icon('next', 17)}</a>`).join('') :
         recent.length ? recent.map(r => reportRow(r)).join('') : `<p class="quiet">完成首次检查后，可在这里查看报告和安排跟进。</p>`}</div>
-      </section></div>`}
+      `)}</div>`}
     <div class="home-grid discover">${quick()}${intro()}</div>`;
 }
 

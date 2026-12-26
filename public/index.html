@@ -9,18 +9,21 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/motion.css" media="screen">
   <link rel="stylesheet" href="/print.css" media="print">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <a class="skip" href="#content">跳至主要内容</a>
-  <header class="mast">
-    <div class="wrap top">
-      <a href="#dashboard" class="brand" aria-label="SBHS-AI 工作台"><img src="/mark.svg" alt="" width="38" height="38">SBHS-AI</a>
-      <nav aria-label="主导航" id="navigation"></nav>
-      <a class="account" data-nav="settings" href="#settings"></a>
-    </div>
-  </header>
+  <div class="mast-slot">
+    <header class="mast">
+      <div class="wrap top">
+        <a href="#dashboard" class="brand" aria-label="SBHS-AI 工作台"><img src="/mark.svg" alt="" width="38" height="38">SBHS-AI</a>
+        <nav aria-label="主导航" id="navigation"></nav>
+        <a class="account" data-nav="settings" href="#settings"></a>
+      </div>
+    </header>
+  </div>
   <div class="wrap offline" id="offline" role="status" hidden></div>
   <main class="wrap" id="content" tabindex="-1">
     <p class="loading" role="status">正在打开房屋档案…</p>
